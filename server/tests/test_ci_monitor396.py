@@ -30,8 +30,7 @@ def fixture():
         "created_at": "2026-11-28T18:00:00Z",
     }
     jobs = [
-        {"name": name, "status": "completed", "conclusion": "success"}
-        for name in monitor.GATES
+        {"name": name, "status": "completed", "conclusion": "success"} for name in monitor.GATES
     ]
     return run, jobs
 
@@ -49,9 +48,7 @@ def test_six_gates_and_exact_main396():
 def test_slow_not_proven_stalled396():
     run, jobs = fixture()
     run.update(status="in_progress", conclusion=None)
-    jobs[3].update(
-        status="in_progress", conclusion=None, started_at="2026-11-28T18:05:00Z"
-    )
+    jobs[3].update(status="in_progress", conclusion=None, started_at="2026-11-28T18:05:00Z")
     report = monitor.assess(run, jobs, SHA, NOW, current_main=True)
     assert report["nextAction"] == "INSPECT_SLOW_RUNNER_NO_CANCEL"
     assert not report["stallConfirmed"]
