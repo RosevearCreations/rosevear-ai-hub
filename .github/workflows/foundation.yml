@@ -235,6 +235,21 @@ jobs:
             $allErrors | ForEach-Object { Write-Error $_ }
             exit 1
           }
+      - name: Build 397 backup task parser and non-registering daily trigger test
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $issues = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts/install-hub-backup397.ps1'), [ref]$tokens, [ref]$issues) | Out-Null
+          if (@($issues).Count -ne 0) { throw "BUILD397_SYNTAX_HOLD: $($issues -join '; ')" }
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+          $daily = New-ScheduledTaskTrigger -Daily -At '02:00'
+          $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity
+          $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
+          if ($daily.CimClass.CimClassName -ne 'MSFT_TaskDailyTrigger' -or $daily.DaysInterval -ne 1) { throw 'BAD_DAILY_TRIGGER' }
+          if ($logon.CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger') { throw 'BAD_LOGON_TRIGGER' }
+          if ([string]$principal.LogonType -ne 'Interactive' -or [string]$principal.RunLevel -ne 'Limited') { throw 'BAD_BACKUP_PRINCIPAL' }
       - name: Build 393 printer observation syntax and non-registering trigger test
         shell: powershell
         run: |

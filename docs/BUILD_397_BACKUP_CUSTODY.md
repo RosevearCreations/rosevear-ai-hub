@@ -31,7 +31,10 @@ The separate volume must be reviewed by the owner; a disk letter alone is not ph
 independence. Scratch must be protected, and no secret should appear in chat or logs.
 
 Daily scheduling enrollment remains separately supervised, using the existing owner
-identity; no task registration is performed by these commands. Source tests exercise
+identity. The separate install-hub-backup397.ps1 has Inspect (default) and Enroll actions.
+Enroll verifies the existing worker first, refuses an existing task, and registers a
+limited interactive-user task at local 02:00 and at sign-in. It cannot certify pre-login
+backups. Native Windows CI constructs the triggers without registering a task. Source tests exercise
 actual encrypted copies and restore without original archive, tampering/wrong key,
 same-volume refusal, no-clobber and freshness. CI synthetic tests do not certify actual
 Windows scheduling, recovery custody or an off-machine restore.
