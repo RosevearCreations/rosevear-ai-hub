@@ -47,9 +47,7 @@ def digest(path: Path) -> str:
     return value.hexdigest()
 
 
-def verify_existing_copy(
-    archive: Path, expected: str, secret: bytes, scratch: Path
-) -> dict:
+def verify_existing_copy(archive: Path, expected: str, secret: bytes, scratch: Path) -> dict:
     archive = plain_path(archive)
     scratch = plain_path(scratch, directory=True)
     if archive.suffix != ".hubbackup" or not SHA.fullmatch(expected):

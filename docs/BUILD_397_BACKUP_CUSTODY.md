@@ -35,3 +35,8 @@ identity; no task registration is performed by these commands. Source tests exer
 actual encrypted copies and restore without original archive, tampering/wrong key,
 same-volume refusal, no-clobber and freshness. CI synthetic tests do not certify actual
 Windows scheduling, recovery custody or an off-machine restore.
+
+Freshness readback is bounded to the seven newest metadata candidates, explicitly labeled
+as a partial retention review if more exist. The daily worker puts its backup subprocess
+TEMP/TMP in a new restricted directory, then restores the original environment. No existing
+archive or backup directory is removed.

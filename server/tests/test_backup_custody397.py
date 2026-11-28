@@ -42,9 +42,7 @@ def test_real_copy_restore_and_no_overwrite(archives):
     # CI uses one volume; this is not independent physical custody evidence.
     with pytest.raises(CustodyHold, match="DISTINCT_VOLUME"):
         copy_and_verify(source, dest, expected, secret, scratch)
-    report = copy_and_verify(
-        source, dest, expected, secret, scratch, require_distinct_volume=False
-    )
+    report = copy_and_verify(source, dest, expected, secret, scratch, require_distinct_volume=False)
     assert report["status"] == "COPY_RESTORE_VERIFIED"
     assert report["distinct_volume_observed"] is False
     assert report["off_machine_copy_independently_witnessed"] is False
@@ -53,9 +51,7 @@ def test_real_copy_restore_and_no_overwrite(archives):
     assert digest(target) == expected == digest(source)
     assert list(scratch.iterdir()) == []
     with pytest.raises(FileExistsError):
-        copy_and_verify(
-            source, dest, expected, secret, scratch, require_distinct_volume=False
-        )
+        copy_and_verify(source, dest, expected, secret, scratch, require_distinct_volume=False)
     assert digest(target) == expected
 
 

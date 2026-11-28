@@ -50,7 +50,9 @@ def main():
     if not home.is_relative_to(root):
         raise ValueError("HOLD_PRIVATE_RECOVERY_ROOT")
     records = []
-    for entry in sorted(home.glob("hub-*-verified.json"), reverse=True)[:366]:
+    entries = sorted(home.glob("hub-*-verified.json"), reverse=True)
+    # Bounded readback; do not hash years of large archives on each daily pass.
+    for entry in entries[:7]:
         try:
             if plain_path(entry).stat().st_size > 32768:
                 continue
@@ -60,6 +62,9 @@ def main():
         except (OSError, ValueError, KeyError, TypeError, releases.Refusal):
             continue
     report = freshness_review(records, datetime.now(UTC))
+    report["metadata_candidates"] = len(entries)
+    report["readback_sample_limit"] = 7
+    report["retention_review_complete"] = len(entries) <= 7
     if args.action == "inspect":
         print(json.dumps(report))
         return
@@ -69,7 +74,19 @@ def main():
             if report["local_freshness"] == "WITHIN_24_HOURS":
                 print(json.dumps({**report, "action": "RECENT_BACKUP_REUSED"}))
                 return
-            manager.fresh_backup()
+            # The helper inherits a private temporary root for its plaintext work.
+            with tempfile.TemporaryDirectory(prefix="hub397-backup-", dir=home) as temp:
+                secure_folder(Path(temp))
+                previous = os.environ.get("TEMP"), os.environ.get("TMP")
+                try:
+                    os.environ["TEMP"] = os.environ["TMP"] = temp
+                    manager.fresh_backup()
+                finally:
+                    for key, value in zip(("TEMP", "TMP"), previous):
+                        if value is None:
+                            os.environ.pop(key, None)
+                        else:
+                            os.environ[key] = value
             print(json.dumps({"action": "LOCAL_BACKUP_CREATED_AND_RESTORE_VERIFIED",
                               "off_machine_copy_independently_witnessed": False}))
             return
