@@ -145,7 +145,9 @@ def github(path, token="", *, post=False):
         if post:
             require(response.status == 201, "RETRY_NOT_ACCEPTED")
             return None
-        return json.loads(response.read(2_000_001))
+        raw = response.read(2_000_001)
+        require(len(raw) <= 2_000_000, "RESPONSE_TOO_LARGE")
+        return json.loads(raw)
 
 
 def observe(run_id, sha, token="", *, client=github):

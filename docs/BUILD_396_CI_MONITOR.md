@@ -28,3 +28,6 @@ a token to the household server. Local task installation is not required.
 Fixtures test exact scope, incomplete gates, suspected slow job, real timeout,
 duplicate reservation, changed main and no automatic retry of ordinary failures.
 Source acceptance is not physical Windows installation.
+
+Additional regressions cover a truncated job page and an ambiguous POST response;
+its durable reservation remains in place and suppresses a duplicate retry.
