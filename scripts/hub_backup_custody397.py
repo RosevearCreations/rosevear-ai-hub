@@ -56,8 +56,7 @@ def main():
         try:
             if plain_path(entry).stat().st_size > 32768:
                 continue
-            record = releases.read_json(entry)
-            releases.verify_backup(entry, max_hours=24 * 3660)
+            record = releases.verify_backup(entry, max_hours=24 * 3660)
             records.append(record)
         except (OSError, ValueError, KeyError, TypeError, releases.Refusal):
             continue
@@ -87,8 +86,14 @@ def main():
                             os.environ.pop(key, None)
                         else:
                             os.environ[key] = value
-            print(json.dumps({"action": "LOCAL_BACKUP_CREATED_AND_RESTORE_VERIFIED",
-                              "off_machine_copy_independently_witnessed": False}))
+            print(
+                json.dumps(
+                    {
+                        "action": "LOCAL_BACKUP_CREATED_AND_RESTORE_VERIFIED",
+                        "off_machine_copy_independently_witnessed": False,
+                    }
+                )
+            )
             return
         if not (args.evidence and args.destination):
             raise ValueError("HOLD_EXPLICIT_COPY_DESTINATION_REQUIRED")

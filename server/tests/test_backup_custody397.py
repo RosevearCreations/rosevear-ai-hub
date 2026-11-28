@@ -63,7 +63,7 @@ def test_offline_readback_needs_no_original_file(archives):
     source.unlink()
     assert verify_existing_copy(target, expected, secret, scratch)["sqlite_integrity"] == "ok"
     with pytest.raises(BackupError):
-        verify_existing_copy(target, expected, b"wrong fixture passphrase sufficiently long", scratch)
+        verify_existing_copy(target, expected, b"wrong fixture recovery passphrase", scratch)
     target.write_bytes(target.read_bytes() + b"changed")
     with pytest.raises(CustodyHold, match="HASH_MISMATCH"):
         verify_existing_copy(target, expected, secret, scratch)
