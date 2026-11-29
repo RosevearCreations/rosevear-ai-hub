@@ -23,12 +23,14 @@ $ready = (Test-Path -LiteralPath $python -PathType Leaf) -and
          (Test-Path -LiteralPath $key -PathType Leaf)
 $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$expectedExe = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
 $expectedArgs = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $runner + '" -Action SendOnce'
 function Test-OwnedTask393 {
     param($Existing)
     if (-not $Existing) { return $false }
     return (@($Existing.Actions).Count -eq 1 -and
-        [IO.Path]::GetFileName($Existing.Actions[0].Execute) -ieq 'powershell.exe' -and
+        $Existing.TaskPath -ceq '\' -and
+        $Existing.Actions[0].Execute -ieq $expectedExe -and
         $Existing.Actions[0].Arguments -ceq $expectedArgs -and
         $Existing.Principal.UserId -in @($identity.Name,$identity.User.Value) -and
         $Existing.Principal.LogonType -eq 'Interactive' -and
@@ -142,7 +144,7 @@ if ($Action -eq 'Enroll') {
         Set-Content -LiteralPath $configPath -Encoding UTF8
     Copy-Item -LiteralPath $PSCommandPath -Destination $runner
     Assert-PrivateCustody393 $configPath
-    $actionSpec = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $expectedArgs
+    $actionSpec = New-ScheduledTaskAction -Execute $expectedExe -Argument $expectedArgs
     $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
     $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -StartWhenAvailable
