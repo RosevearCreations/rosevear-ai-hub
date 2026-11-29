@@ -16,6 +16,7 @@ $key = Join-Path $root 'private\printer370-key.pem'
 $configPath = Join-Path $root 'private\observation393.json'
 $runner = Join-Path $root 'resume-printer-pc393.ps1'
 $lockPath = Join-Path $root 'private\observation393.lock'
+$statusPath = Join-Path $root 'private\observation399-status.json'
 $taskName = 'Rosevear Printer PC Read-only Observation'
 $ready = (Test-Path -LiteralPath $python -PathType Leaf) -and
          (Test-Path -LiteralPath $collector -PathType Leaf) -and
@@ -59,6 +60,29 @@ function Assert-PrivateCustody393 {
         }
     }
 }
+# Fixed-size, redacted last-attempt record; written only under the observation lease.
+function Write-ObservationStatus399 {
+    param([ValidateSet('ACCEPTED','NOT_ACCEPTED','IN_PROGRESS')][string]$Code)
+    if (Test-Path -LiteralPath $statusPath) { Assert-PrivateCustody393 $statusPath }
+    $temporary = $statusPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        $payload = [ordered]@{version=1; code=$Code; recordedUtc=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json -Compress
+        $stream = [IO.File]::Open($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+            $stream.Write($bytes,0,$bytes.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        Assert-PrivateCustody393 $temporary
+        if (Test-Path -LiteralPath $statusPath) {
+            [IO.File]::Replace($temporary,$statusPath,$null)
+        } else {
+            [IO.File]::Move($temporary,$statusPath)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
+    }
+}
 function Invoke-Observation393 {
     param([string]$Url, [string]$Ca)
     Assert-PrivateCustody393 (Split-Path -Parent $key)
@@ -71,8 +95,15 @@ function Invoke-Observation393 {
         throw 'HOLD_OBSERVATION_BUSY'
     }
     try {
-        & $python $collector --key $key --include-usb --push-url $Url --ca-file $Ca
-        if ($LASTEXITCODE -ne 0) { throw 'HOLD_SIGNED_OBSERVATION_NOT_ACCEPTED' }
+        Write-ObservationStatus399 'IN_PROGRESS'
+        try {
+            & $python $collector --key $key --include-usb --push-url $Url --ca-file $Ca
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD_SIGNED_OBSERVATION_NOT_ACCEPTED' }
+        } catch {
+            Write-ObservationStatus399 'NOT_ACCEPTED'
+            throw
+        }
+        Write-ObservationStatus399 'ACCEPTED'
     } finally {
         $lease.Dispose()
     }
