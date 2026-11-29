@@ -265,6 +265,9 @@ jobs:
           if ($logon.CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger') { throw 'BAD_LOGON_TRIGGER' }
           if ([string]$repeat.Repetition.Interval -ne 'PT5M' -or $repeat.Repetition.Duration) { throw 'BAD_PERIODIC_TRIGGER' }
           if ([string]$principal.LogonType -ne 'Interactive' -or [string]$principal.RunLevel -ne 'Limited') { throw 'BAD_PRINCIPAL' }
+      - name: Build 398 existing boot worker coordination fixtures
+        shell: powershell
+        run: .\scripts\test-hub-boot-coordination398.ps1
       - name: Build 356 original Windows unattended boot and installer parser
         shell: pwsh
         run: |

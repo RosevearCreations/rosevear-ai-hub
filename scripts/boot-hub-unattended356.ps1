@@ -24,6 +24,13 @@ $cfgFile = Get-Item -LiteralPath $cfgPath
 if ($cfgFile.Length -gt 8192 -or ($cfgFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'HOLD_UNTRUSTED_BOOT_CONFIG'
 }
+. (Join-Path $PSScriptRoot 'HubBootCoordination398.ps1')
+$bootLease398 = $null
+if ($Run) {
+    $bootLease398 = Enter-HubBootLease398 (Join-Path (Split-Path -Parent $cfgPath) 'boot398.lock')
+    if (-not $bootLease398) { Write-Output 'BOOT398_BUSY; retry on existing scheduled pass.'; exit 3 }
+}
+try {
 $cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json
 if ($cfg.schema -cne 'rosevear.hub.autonomous-boot356.v1' -or
     $cfg.vmUuid -notmatch '^[0-9a-fA-F-]{36}$' -or
@@ -76,41 +83,67 @@ if ($state -ne 'running') {
         & $vbox startvm $cfg.vmUuid --type headless 1>$null 2>$null
         if ($LASTEXITCODE -ne 0) { throw 'VM_LAUNCH_FAILED' }
         Note 'Existing pinned Home Assistant guest headless start requested.'
+        $vmReady = Wait-HubBootReady398 -Attempts 15 -Probe {
+            $observed = @(& $vbox showvminfo $cfg.vmUuid --machinereadable 2>$null)
+            if ($LASTEXITCODE -ne 0) { return $false }
+            return (@($observed | Where-Object { $_ -ceq 'VMState="running"' }).Count -eq 1)
+        }
+        if (-not $vmReady) { throw 'VM_RUNNING_NOT_OBSERVED' }
+        Note 'Pinned VM running observed; guest and MQTT readiness not certified.'
     } catch {
         $problems.Add('VM_LAUNCH_HOLD')
         Note 'HOLD: pinned Home Assistant guest could not start.'
     }
 }
-$ollamaHealthy = $false
+function Test-OllamaReady398 {
+    try {
+        $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 11434)
+        if ($listeners.Count -eq 0) { return $false }
+        $owners = @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
+        if ($owners.Count -ne 1 -or @($listeners | Where-Object LocalAddress -notin @('127.0.0.1','::1')).Count -ne 0) { return $false }
+        $process = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $owners[0]) -ErrorAction Stop
+        if (-not $process -or [string]$process.ExecutablePath -ine [string]$cfg.ollamaExecutable) { return $false }
+        $ver = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 4
+        return (-not [string]::IsNullOrWhiteSpace([string]$ver.version))
+    } catch { return $false }
+}
 try {
-    $ver = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 4
-    $ollamaHealthy = -not [string]::IsNullOrWhiteSpace([string]$ver.version)
-} catch { }
-if (-not $ollamaHealthy) {
-    $occupied = @(Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction SilentlyContinue)
-    if ($occupied.Count -gt 0) {
-        $problems.Add('OLLAMA_PORT_OWNERSHIP_HOLD')
-        Note 'HOLD: Ollama port occupied but health is absent; no duplicate launched.'
-    } else {
-        try {
+    if (-not (Test-OllamaReady398)) {
+        $occupied = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 11434)
+        $pending = @(Get-CimInstance Win32_Process -Filter "Name='ollama.exe'" -ErrorAction Stop)
+        if ($occupied.Count -eq 0 -and $pending.Count -eq 0) {
             $env:OLLAMA_HOST = '127.0.0.1:11434'
             Start-Process -FilePath $cfg.ollamaExecutable -ArgumentList 'serve' -WindowStyle Hidden
-            Note 'Pinned local Ollama service start requested.'
-        } catch {
-            $problems.Add('OLLAMA_START_HOLD')
-            Note 'HOLD: local Ollama launch failed.'
+        }
+        if (-not (Wait-HubBootReady398 -Attempts 10 -Probe { Test-OllamaReady398 })) {
+            throw 'OLLAMA_VERIFIED_READINESS_HOLD'
         }
     }
+    Note 'Pinned Ollama listener and version observed.'
+} catch {
+    $problems.Add('OLLAMA_READINESS_HOLD')
+    Note 'HOLD: pinned local Ollama readiness unverified; no unknown process stopped.'
 }
+$hubRecoveryPassed = $false
 try {
     & $psExe -WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'hub-recovery.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'HUB_RECOVERY_HOLD' }
+    $hubRecoveryPassed = $true
     Note 'Guarded Hub API / web / camera recovery checked.'
 } catch {
     $problems.Add('HUB_RECOVERY_HOLD')
     Note 'HOLD: existing guarded Hub recovery was unsuccessful.'
 }
 try {
+    $apiProbe398 = {
+        try { (Invoke-WebRequest -Uri 'http://127.0.0.1:8765/health' -UseBasicParsing -TimeoutSec 4).StatusCode -eq 200 } catch { $false }
+    }
+    $webProbe398 = {
+        try { (Invoke-WebRequest -Uri 'http://127.0.0.1:5173/' -UseBasicParsing -TimeoutSec 4).StatusCode -eq 200 } catch { $false }
+    }
+    if (-not (Test-HubGatewayDependency398 -RecoveryPassed $hubRecoveryPassed -ApiProbe $apiProbe398 -WebProbe $webProbe398)) {
+        throw 'GATEWAY_DEPENDENCY_HOLD'
+    }
     # Directly invoke the existing verified private LAN gateway procedure.
     # The older handoff requires the signed-in principal and cannot dispatch
     # its LOGON task when nobody has signed in.
@@ -127,3 +160,6 @@ if ($problems.Count -gt 0) {
 }
 Note 'Boot recovery pass complete. Physical reboot acceptance still requires witness.'
 exit 0
+} finally {
+    if ($bootLease398) { $bootLease398.Dispose() }
+}
