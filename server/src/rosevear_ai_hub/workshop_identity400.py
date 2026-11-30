@@ -9,9 +9,7 @@ def identity_review400(current, previous, registered, *, fresh):
     latest = {(d["kind"], d["device_id"]): d for d in current if d["kind"] in kinds}
     older = {(d["kind"], d["device_id"]): d for d in previous if d["kind"] in kinds}
     labels = Counter(d["label"].strip().casefold() for d in latest.values())
-    ports = Counter(
-        d["port_name"] for d in latest.values() if d.get("port_name")
-    )
+    ports = Counter(d["port_name"] for d in latest.values() if d.get("port_name"))
     rows = []
     for key in sorted(latest.keys() | older.keys()):
         active = latest.get(key)
