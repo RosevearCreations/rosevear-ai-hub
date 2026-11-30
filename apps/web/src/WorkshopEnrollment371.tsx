@@ -70,6 +70,25 @@ export function WorkshopEnrollment371({ role }: { role: AuthRole }) {
       <p>For the two Ender 5 Pro cameras, start the optional local-only viewer on the printer PC;
         camera pictures are not sent to the AI Hub. The viewer uses only one camera at a time
         and does not touch the printer serial port.</p>
+      {report.identityReview && <div role="region" aria-label="Equipment identity review">
+        <h3>Equipment identity review</h3>
+        <p>Registered equipment and Windows interfaces remain separate. Matching names are suggestions only;
+          a missing interface does not prove disconnection. No automatic physical assignments.</p>
+        <h4>Registered equipment</h4>
+        {report.identityReview.registeredEquipment.length === 0 && <p>No equipment records registered yet.</p>}
+        {report.identityReview.registeredEquipment.map(eq =>
+          <p key={eq.equipmentId}>{eq.name} · {eq.model || "Model not entered"} ·
+            {eq.disabled ? " Disabled" : " Physical connection unverified"}</p>)}
+        <h4>Reported interfaces</h4>
+        {report.identityReview.interfaces.map(item =>
+          <article className="panel" key={item.kind + ":" + item.interfaceId}>
+            <h4>{item.label}</h4>
+            <p>{item.kind.replaceAll("_", " ")} · {item.state.replaceAll("_", " ")}</p>
+            <p>COM: {item.previousPort || "unknown"} → {item.currentPort || "unknown"}</p>
+            <p>Possible registered records: {item.candidateEquipmentIds.length
+              ? item.candidateEquipmentIds.join(", ") : "none confirmed"} · Physical connection unverified</p>
+          </article>)}
+      </div>}
       <div role="region" aria-label="Compared Windows USB device identities">
         {report.devices.length === 0 && <p>No hashed Windows USB/PnP identities received.
           Run the collector with --include-usb from the supervised Windows PC.</p>}

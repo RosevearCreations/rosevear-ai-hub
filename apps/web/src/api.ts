@@ -3876,6 +3876,17 @@ export type WorkshopEnrollment371Report = {
   sourceFresh: boolean;
   lastObservedAtMs: number | null;
   receivedCount: number;
+  identityReview?: {
+    interfaces: Array<{
+      kind: string; interfaceId: string; label: string; state: string;
+      currentPort: string | null; previousPort: string | null;
+      candidateEquipmentIds: number[]; physicalIdentityVerified: false;
+      connectedVerified: false;
+    }>;
+    registeredEquipment: Array<{ equipmentId: number; name: string; model: string; disabled: boolean }>;
+    automaticAssociations: 0; registryAbsenceProvesDisconnected: false;
+    physicalIdentityVerified: false;
+  };
   gates: {
     signedReceipt: boolean;
     repeatReceipt: boolean;
