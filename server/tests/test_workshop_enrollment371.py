@@ -103,6 +103,8 @@ def test_owner_reconciliation_detects_replug_and_never_claims_physical_verificat
     assert result["devices"][0]["previousPort"] == "COM4"
     assert result["devices"][0]["currentPort"] == "COM8"
     assert result["devices"][0]["physicallyVerified"] is False
+    assert result["identityReview"]["interfaces"][0]["state"] == "PORT_CHANGED_REVIEW"
+    assert result["identityReview"]["automaticAssociations"] == 0
     assert client.post("/api/v1/workshop-gateway-370/receipt", json=second).status_code == 409
 
 
