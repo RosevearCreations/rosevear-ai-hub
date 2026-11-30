@@ -55,7 +55,7 @@ def windows_registry_devices() -> list[dict[str, object]]:
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM") as port:
             index = 0
-            while True:
+            while index < 128 and len(rows) < 40:
                 try:
                     _, name, _ = winreg.EnumValue(port, index)
                 except OSError:
@@ -73,7 +73,7 @@ def windows_registry_devices() -> list[dict[str, object]]:
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root) as printers:
             index = 0
-            while True:
+            while index < 128 and len(rows) < 40:
                 try:
                     name = winreg.EnumKey(printers, index)
                 except OSError:
@@ -107,7 +107,7 @@ def windows_usb_registry_devices() -> list[dict[str, object]]:
     root = r"SYSTEM\CurrentControlSet\Enum\USB"
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root) as usb:
-            for index in range(winreg.QueryInfoKey(usb)[0]):
+            for index in range(min(winreg.QueryInfoKey(usb)[0], 128)):
                 vendor = winreg.EnumKey(usb, index)
                 if not re.fullmatch(r"VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4}.*", vendor):
                     continue
