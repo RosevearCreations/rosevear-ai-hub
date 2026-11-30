@@ -7,6 +7,7 @@ physical identity, active print progress, camera pixels, or host enrollment.
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Annotated
 
@@ -16,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from rosevear_ai_hub.auth import require_roles
 from rosevear_ai_hub.database import get_session
-from rosevear_ai_hub.models import User, WorkshopGatewayReceipt370
+from rosevear_ai_hub.models import User, WorkshopEquipment, WorkshopGatewayReceipt370
+from rosevear_ai_hub.workshop_identity400 import identity_review400
 
 router = APIRouter(prefix="/api/v1/workshop-enrollment-371", tags=["workshop-enrollment"])
 Owner = Annotated[User, Depends(require_roles("owner"))]
@@ -25,9 +27,25 @@ USB_KINDS = {"usb_interface", "camera_interface"}
 
 
 def reconcile371(db: Session, now_ms: int) -> dict[str, object]:
+    registered = [
+        {
+            "equipmentId": row.id,
+            "name": row.name,
+            "model": row.model_reference,
+            "disabled": row.disabled,
+        }
+        for row in db.scalars(select(WorkshopEquipment).order_by(WorkshopEquipment.id).limit(200))
+    ]
+    collector = os.environ.get("ROSEVEAR_WORKSHOP370_COLLECTOR_ID", "")
     records = list(
         db.scalars(
-            select(WorkshopGatewayReceipt370).order_by(WorkshopGatewayReceipt370.id.desc()).limit(2)
+            select(WorkshopGatewayReceipt370)
+            .where(WorkshopGatewayReceipt370.collector_id == collector)
+            .order_by(
+                WorkshopGatewayReceipt370.observed_at_ms.desc(),
+                WorkshopGatewayReceipt370.id.desc(),
+            )
+            .limit(2)
         ).all()
     )
     if not records:
@@ -38,6 +56,7 @@ def reconcile371(db: Session, now_ms: int) -> dict[str, object]:
             "lastObservedAtMs": None,
             "receivedCount": 0,
             "devices": [],
+            "identityReview": identity_review400([], [], registered, fresh=False),
             "gates": {
                 "signedReceipt": False,
                 "repeatReceipt": False,
@@ -111,6 +130,9 @@ def reconcile371(db: Session, now_ms: int) -> dict[str, object]:
         "lastObservedAtMs": current.observed_at_ms,
         "receivedCount": len(records),
         "devices": rows,
+        "identityReview": identity_review400(
+            current_payload["devices"], earlier_payload["devices"], registered, fresh=fresh
+        ),
         "gates": {
             "signedReceipt": True,
             "repeatReceipt": previous is not None,
