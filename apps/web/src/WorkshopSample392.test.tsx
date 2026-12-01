@@ -53,6 +53,36 @@ describe("Build 392 sample observation (synthetic jsdom)", () => {
     }));
     await screen.findByText(/No job or machine was started/);
   });
+  it("Build 403 blocks reuse of a recorded disposition and superseded association", async () => {
+    await readBoard({ ...board, links: [
+      { ...board.links[0], linkId: 5, receiptId: 3 },
+      board.links[0],
+    ], recoveryReviews: [{ link_id: 5, job_id: 1, expected_revision: 2,
+      sampleReference: "DND-TEST", disposition: "continue_locally", reviewedAtMs: 1700000000000 }] });
+    await screen.findByText(/120 s since previous observation/);
+    for (const id of ["4", "5"]) {
+      fireEvent.change(screen.getByLabelText("Associated sample"), { target: { value: id } });
+      fireEvent.change(screen.getByLabelText("Disposition"), { target: { value: "continue_locally" } });
+      for (const label of [/I checked the sample/, /I inspected its actual condition/, /I checked fit/, /I checked for an existing/]) {
+        fireEvent.click(screen.getByLabelText(label));
+      }
+      expect(screen.getByRole("button", { name: "Record recovery disposition" })).toBeDisabled();
+      expect(screen.getByText(/superseded or already used/)).toBeInTheDocument();
+    }
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+  it("Build 403 clears review selection and attestations when evidence is refreshed", async () => {
+    await readBoard(board);
+    await screen.findByText(/120 s since previous observation/);
+    fireEvent.change(screen.getByLabelText("Associated sample"), { target: { value: "4" } });
+    fireEvent.click(screen.getByLabelText(/I checked the sample/));
+    api.mockResolvedValueOnce(board as Awaited<ReturnType<typeof workshopSample392>>);
+    fireEvent.click(screen.getByRole("button", { name: "Read sample evidence" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Read sample evidence" })).not.toBeDisabled());
+    expect(screen.getByLabelText("Associated sample")).toHaveValue("");
+    expect(screen.getByLabelText(/I checked the sample/)).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Record recovery disposition" })).toBeDisabled();
+  });
   it("fails closed on an unsafe response", async () => {
     await readBoard({ ...board, machineControlEnabled: true });
     await screen.findByText(/HOLD: sample observation evidence unavailable/);

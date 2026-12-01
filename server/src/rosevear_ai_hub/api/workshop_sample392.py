@@ -280,6 +280,33 @@ def recovery392(body: Recovery392, actor: Owner, db: DB, response: Response):
         and body.duplicate_run_checked
     ):
         raise HTTPException(409, "HOLD_COMPLETE_PHYSICAL_REVIEW_REQUIRED")
+    if body.disposition != "hold":
+        equipment = db.get(WorkshopEquipment, job.equipment_id)
+        if job.category != "3d_print" or not equipment or equipment.disabled:
+            raise HTTPException(409, "HOLD_ACTIVE_SAMPLE_EQUIPMENT_REQUIRED")
+        latest_link = db.scalar(
+            select(AuditEvent.id)
+            .where(AuditEvent.event_type == EVENT, AuditEvent.object_id == str(job.id))
+            .order_by(AuditEvent.id.desc())
+            .limit(1)
+        )
+        if latest_link != body.link_id:
+            raise HTTPException(409, "HOLD_SUPERSEDED_SAMPLE_ASSOCIATION")
+        prior_reviews = db.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.event_type == REVIEW, AuditEvent.object_id == str(job.id))
+            .order_by(AuditEvent.id.desc())
+            .limit(101)
+        ).all()
+        if len(prior_reviews) > 100:
+            raise HTTPException(409, "HOLD_RECOVERY_REVIEW_CAPACITY")
+        if any(
+            isinstance(event.sanitized_arguments, dict)
+            and event.sanitized_arguments.get("link_id") == body.link_id
+            and event.sanitized_arguments.get("disposition") != "hold"
+            for event in prior_reviews
+        ):
+            raise HTTPException(409, "HOLD_RECOVERY_ALREADY_RECORDED")
     changed = db.execute(
         update(WorkshopJob)
         .where(WorkshopJob.id == job.id, WorkshopJob.revision == body.expected_revision)
