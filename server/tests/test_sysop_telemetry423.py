@@ -1,6 +1,7 @@
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi import Response
 
 from rosevear_ai_hub.api import sysop_telemetry423
 
@@ -77,3 +78,42 @@ def test_build432_hub_source_rejects_missing_challenge():
             windows_host=True,
             challenge="bad",
         )
+
+@pytest.mark.parametrize("configured", [None, "", "   "])
+@pytest.mark.parametrize("supplied", [None, "", "unexpected-token"])
+def test_sysop_read_token_unconfigured_denies_before_signing(
+    monkeypatch, configured, supplied
+):
+    name = "ROSEVEAR_SYSOP_TELEMETRY_READ_TOKEN"
+    if configured is None:
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, configured)
+
+    def must_not_sign(**kwargs):
+        pytest.fail("unauthenticated request reached signer")
+
+    monkeypatch.setattr(sysop_telemetry423, "build_sysop_telemetry423", must_not_sign)
+    response = Response()
+    result = sysop_telemetry423.get_sysop_telemetry423(response, supplied, CHALLENGE)
+    assert response.status_code == 401
+    assert result["state"] == "NOT_AUTHORIZED"
+    assert result["connected"] is False
+    assert "signature" not in result
+
+
+@pytest.mark.parametrize("supplied", [None, "", "incorrect", "é"])
+def test_sysop_configured_token_rejects_wrong_credentials(monkeypatch, supplied):
+    monkeypatch.setenv("ROSEVEAR_SYSOP_TELEMETRY_READ_TOKEN", "correct-test-token")
+    assert not sysop_telemetry423._authorized(supplied)
+
+
+def test_sysop_matching_token_still_requires_challenge(monkeypatch):
+    token = "correct-test-token"
+    monkeypatch.setenv("ROSEVEAR_SYSOP_TELEMETRY_READ_TOKEN", token)
+    assert sysop_telemetry423._authorized(token)
+    response = Response()
+    result = sysop_telemetry423.get_sysop_telemetry423(response, token, None)
+    assert response.status_code == 400
+    assert result["state"] == "INVALID_CHALLENGE"
+    assert "signature" not in result
