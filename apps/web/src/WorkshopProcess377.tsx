@@ -33,6 +33,12 @@ export function WorkshopProcess377() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [clock, setClock] = useState(Date.now);
+
+  useEffect(() => {
+    const tick = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, []);
 
   async function refresh() {
     const next = await getWorkshopProcess377Board();
@@ -134,18 +140,34 @@ export function WorkshopProcess377() {
           }}>Select for manual report / history</button>
         </article>)}
       </div>
-      <h3>Signed printer-PC sources — not bound to a physical machine</h3>
+      <h3>Build 401 · Signed 3D printing observations</h3>
+      <p>Reported progress and temperatures are read-only. Changes are review notices, not confirmed print failures. No camera analysis or physical identity claim.</p>
       {board.signedCollectors.length === 0 ?
         <p>No original signed workshop receipt enrolled. Printer progress and temperatures are unknown.</p> :
-        <ul>{board.signedCollectors.map(source => <li key={source.collectorId}>
-          Collector {source.collectorId}: {source.status} · observed {dateLabel(source.observedAt)}
-          {" · "}{source.devices.length} reported local OctoPrint device(s);
-          physical identity unverified.
-          {source.devices.map((device, index) => <p key={index}>{device.label}:{" "}
-            {source.fresh ? device.presence : "Stale / HOLD"}
-            {source.fresh && device.progressPercent !== null ?
-              " · " + device.progressPercent + "% from signed source" : ""}</p>)}
-        </li>)}</ul>}
+        <ul>{board.signedCollectors.map(source => {
+          const observed = Date.parse(source.observedAt);
+          const expiry = Date.parse(source.expiresAt);
+          const fresh = source.fresh && clock >= observed && clock <= expiry &&
+            clock - observed <= 300000;
+          return <li key={source.collectorId}>
+            Collector {source.collectorId}: {fresh ? source.status : "Stale / HOLD"}
+            {" · observed "}{dateLabel(source.observedAt)}
+            {" · "}{source.devices.length} reported local OctoPrint device(s);
+            physical identity unverified.
+            {source.devices.map((device, index) => {
+              const monitor = fresh ? device.printMonitor401 : undefined;
+              return <div key={index}>
+                <p>{device.label}: {fresh ? device.presence : "Stale / HOLD"}</p>
+                <p>Progress: {monitor?.progressPercent != null ? monitor.progressPercent + "%" : "Unknown"}
+                  {" · Nozzle: "}{monitor?.nozzleC != null ? monitor.nozzleC + "°C" : "Unknown"}
+                  {" · Bed: "}{monitor?.bedC != null ? monitor.bedC + "°C" : "Unknown"}</p>
+                {monitor?.reviewNotices.length ? <p role="note">
+                  Review: {monitor.reviewNotices.join(", ").replaceAll("_", " ")}
+                </p> : null}
+              </div>;
+            })}
+          </li>;
+        })}</ul>}
       <h3>Append a manual process observation</h3>
       <p>For printers, CNC, lasers, kilns, forging, casting and ventilation, record only
         what we observed. Faults and missing ventilation need physical review; this form
