@@ -4216,8 +4216,14 @@ export interface WorkshopProcess377Board {
     machineControlEnabled: false; safetyCertified: false;
   }>;
   signedCollectors: Array<{
-    collectorId: string; observedAt: string; fresh: boolean; status: string;
-    devices: Array<{label: string; presence: string; progressPercent: number | null}>;
+    collectorId: string; observedAt: string; expiresAt: string; fresh: boolean; status: string;
+    devices: Array<{
+      label: string; presence: string; progressPercent: number | null;
+      printMonitor401?: {
+        state: string; progressPercent: number | null; nozzleC: number | null;
+        bedC: number | null; reviewNotices: string[];
+      };
+    }>;
     boundToWorkshopEquipment: false; physicalIdentityVerified: false;
   }>;
   summary: {registered: number; withFreshManualReading: number; withAttention: number};
