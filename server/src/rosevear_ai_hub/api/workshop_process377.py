@@ -150,6 +150,50 @@ def history(equipment_id: int, actor: Owner, db: DB, response: Response) -> dict
     return {"readings": [_reading(x) for x in rows], "source": "OWNER_MANUAL_UNVERIFIED"}
 
 
+def _metric401(device: dict, name: str, upper: float) -> float | None:
+    value = device.get(name)
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= upper:
+        return float(value)
+    return None
+
+
+def _monitor401(device: dict, previous: dict | None, *, fresh: bool) -> dict:
+    """Compare observations, never infer a print failure or a physical machine."""
+    if not fresh:
+        return {
+            "state": "STALE_OR_UNKNOWN",
+            "progressPercent": None,
+            "nozzleC": None,
+            "bedC": None,
+            "reviewNotices": [],
+        }
+    progress = _metric401(device, "progress_percent", 100)
+    nozzle = _metric401(device, "nozzle_c", 350)
+    bed = _metric401(device, "bed_c", 180)
+    notices = []
+    if previous is not None and (
+        device.get("presence") == previous.get("presence") == "reported_printing"
+    ):
+        for key, upper, threshold, notice in (
+            ("nozzle_c", 350, 30, "NOZZLE_TEMPERATURE_CHANGE_REVIEW"),
+            ("bed_c", 180, 15, "BED_TEMPERATURE_CHANGE_REVIEW"),
+        ):
+            before = _metric401(previous, key, upper)
+            after = _metric401(device, key, upper)
+            if before is not None and after is not None and abs(after - before) >= threshold:
+                notices.append(notice)
+        before_progress = _metric401(previous, "progress_percent", 100)
+        if before_progress is not None and progress is not None and progress < before_progress:
+            notices.append("PROGRESS_DECREASE_OR_NEW_JOB_REVIEW")
+    return {
+        "state": "CURRENT_SIGNED_OBSERVATION",
+        "progressPercent": progress,
+        "nozzleC": nozzle,
+        "bedC": bed,
+        "reviewNotices": notices,
+    }
+
+
 def _gateway_sources(db: Session, now: datetime) -> list[dict]:
     """Only previously admitted signed receipts; no live network fetch."""
     rows = db.scalars(
@@ -169,9 +213,31 @@ def _gateway_sources(db: Session, now: datetime) -> list[dict]:
         devices: list[dict] = []
         try:
             payload = json.loads(row.payload_json)
+            prior = next(
+                (old for old in rows if old.collector_id == row.collector_id and old.id < row.id),
+                None,
+            )
+            prior_devices = []
+            if prior is not None and 0 < row.observed_at_ms - prior.observed_at_ms <= 120_000:
+                try:
+                    prior_devices = json.loads(prior.payload_json).get("devices", [])[:48]
+                    prior_devices = [old for old in prior_devices if isinstance(old, dict)]
+                except (ValueError, TypeError, AttributeError):
+                    prior_devices = []
             for device in payload.get("devices", [])[:48]:
                 if device.get("kind") != "octoprint" or device.get("proof") != "octoprint_loopback":
                     continue
+                previous = next(
+                    (
+                        old
+                        for old in prior_devices
+                        if device.get("device_id")
+                        and old.get("device_id") == device["device_id"]
+                        and old.get("kind") == "octoprint"
+                        and old.get("proof") == "octoprint_loopback"
+                    ),
+                    None,
+                )
                 devices.append(
                     {
                         "label": device["label"],
@@ -181,6 +247,7 @@ def _gateway_sources(db: Session, now: datetime) -> list[dict]:
                         "bedC": device.get("bed_c"),
                         "source": "SIGNED_WINDOWS_COLLECTOR_OCTOPRINT_READ",
                         "physicalIdentityVerified": False,
+                        "printMonitor401": _monitor401(device, previous, fresh=fresh),
                     }
                 )
         except (ValueError, TypeError, KeyError, AttributeError):
