@@ -81,9 +81,7 @@ def test_build432_hub_source_rejects_missing_challenge():
 
 @pytest.mark.parametrize("configured", [None, "", "   "])
 @pytest.mark.parametrize("supplied", [None, "", "unexpected-token"])
-def test_sysop_read_token_unconfigured_denies_before_signing(
-    monkeypatch, configured, supplied
-):
+def test_sysop_read_token_unconfigured_denies_before_signing(monkeypatch, configured, supplied):
     name = "ROSEVEAR_SYSOP_TELEMETRY_READ_TOKEN"
     if configured is None:
         monkeypatch.delenv(name, raising=False)
