@@ -152,7 +152,7 @@ def history(equipment_id: int, actor: Owner, db: DB, response: Response) -> dict
 
 def _metric401(device: dict, name: str, upper: float) -> float | None:
     value = device.get(name)
-    if type(value) in (int, float) and 0 <= value <= upper:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= upper:
         return float(value)
     return None
 
@@ -224,7 +224,11 @@ def _gateway_sources(db: Session, now: datetime) -> list[dict]:
             )
             prior_devices = []
             if prior is not None and 0 < row.observed_at_ms - prior.observed_at_ms <= 120_000:
-                prior_devices = json.loads(prior.payload_json).get("devices", [])[:48]
+                try:
+                    prior_devices = json.loads(prior.payload_json).get("devices", [])[:48]
+                    prior_devices = [old for old in prior_devices if isinstance(old, dict)]
+                except (ValueError, TypeError, AttributeError):
+                    prior_devices = []
             for device in payload.get("devices", [])[:48]:
                 if device.get("kind") != "octoprint" or device.get("proof") != "octoprint_loopback":
                     continue
