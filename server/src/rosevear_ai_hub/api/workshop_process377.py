@@ -214,12 +214,7 @@ def _gateway_sources(db: Session, now: datetime) -> list[dict]:
         try:
             payload = json.loads(row.payload_json)
             prior = next(
-                (
-                    old
-                    for old in rows
-                    if old.collector_id == row.collector_id
-                    and old.id < row.id
-                ),
+                (old for old in rows if old.collector_id == row.collector_id and old.id < row.id),
                 None,
             )
             prior_devices = []
