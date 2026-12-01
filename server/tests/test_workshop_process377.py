@@ -190,6 +190,7 @@ def test_owner_login_required_and_body_is_strict(tmp_path):
         "/api/v1/workshop-process-377/observations", json=report(machine_id)
     ).status_code in (401, 403)
 
+
 def test_build401_print_monitor_uses_only_recent_matching_signed_observations(tmp_path):
     client, factory, _ = setup(tmp_path)
     now = datetime.now(UTC)
