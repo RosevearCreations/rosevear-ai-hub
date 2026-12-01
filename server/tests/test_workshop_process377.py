@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
+from rosevear_ai_hub.api.workshop_process377 import _monitor401
 from rosevear_ai_hub.database import Base, build_engine, get_session
 from rosevear_ai_hub.main import create_app
 from rosevear_ai_hub.models import (
@@ -188,3 +189,80 @@ def test_owner_login_required_and_body_is_strict(tmp_path):
     assert client.post(
         "/api/v1/workshop-process-377/observations", json=report(machine_id)
     ).status_code in (401, 403)
+
+
+def test_build401_print_monitor_uses_only_recent_matching_signed_observations(tmp_path):
+    client, factory, _ = setup(tmp_path)
+    now = datetime.now(UTC)
+    ms = int(now.timestamp() * 1000)
+    with factory() as db:
+        for offset, nonce, progress, nozzle, bed in (
+            (60_000, "b" * 32, 60, 210, 60),
+            (1_000, "c" * 32, 40, 170, 40),
+        ):
+            db.add(
+                WorkshopGatewayReceipt370(
+                    collector_id="printerpc",
+                    nonce=nonce,
+                    observed_at_ms=ms - offset,
+                    expires_at_ms=ms - offset + 90_000,
+                    received_at=now - timedelta(milliseconds=offset),
+                    payload_json=json.dumps(
+                        {
+                            "devices": [
+                                {
+                                    "kind": "octoprint",
+                                    "device_id": "octoprint-local",
+                                    "proof": "octoprint_loopback",
+                                    "label": "Local printer",
+                                    "presence": "reported_printing",
+                                    "progress_percent": progress,
+                                    "nozzle_c": nozzle,
+                                    "bed_c": bed,
+                                }
+                            ]
+                        }
+                    ),
+                )
+            )
+        db.commit()
+    response = client.get("/api/v1/workshop-process-377/board")
+    assert response.status_code == 200, response.text
+    source = response.json()["signedCollectors"][0]
+    assert source["physicalIdentityVerified"] is False
+    monitor = source["devices"][0]["printMonitor401"]
+    assert monitor["progressPercent"] == 40
+    assert monitor["nozzleC"] == 170
+    assert monitor["bedC"] == 40
+    assert monitor["reviewNotices"] == [
+        "NOZZLE_TEMPERATURE_CHANGE_REVIEW",
+        "BED_TEMPERATURE_CHANGE_REVIEW",
+        "PROGRESS_DECREASE_OR_NEW_JOB_REVIEW",
+    ]
+    with factory() as db:
+        row = (
+            db.query(WorkshopGatewayReceipt370)
+            .order_by(WorkshopGatewayReceipt370.id.desc())
+            .first()
+        )
+        assert row is not None
+        row.expires_at_ms = ms - 1
+        db.commit()
+    stale = client.get("/api/v1/workshop-process-377/board").json()
+    monitor = stale["signedCollectors"][0]["devices"][0]["printMonitor401"]
+    assert monitor == {
+        "state": "STALE_OR_UNKNOWN",
+        "progressPercent": None,
+        "nozzleC": None,
+        "bedC": None,
+        "reviewNotices": [],
+    }
+
+
+def test_build401_missing_and_invalid_measurements_are_unknown():
+    current = {"presence": "reported_printing", "progress_percent": True, "nozzle_c": float("nan")}
+    result = _monitor401(current, None, fresh=True)
+    assert result["progressPercent"] is None
+    assert result["nozzleC"] is None
+    assert result["bedC"] is None
+    assert result["reviewNotices"] == []
