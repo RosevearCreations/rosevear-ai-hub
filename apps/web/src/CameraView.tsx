@@ -334,7 +334,7 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
             <CameraPlaybackWorkbench cameras={state.cameras} dashboard={dashboard} transport={transport}
               canAdminister={canAdminister} onRefresh={refresh} />
           ) : (
-            <CameraWallV2 cameras={state.cameras} dashboard={dashboard} transport={transport} userId={currentUser.id} />
+            <CameraWallV2 cameras={state.cameras} dashboard={dashboard} transport={transport} userId={currentUser.id} allowCompare={canAdminister} />
           )}
         </section>
       ) : null}
