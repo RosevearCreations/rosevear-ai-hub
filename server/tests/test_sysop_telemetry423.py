@@ -79,6 +79,7 @@ def test_build432_hub_source_rejects_missing_challenge():
             challenge="bad",
         )
 
+
 @pytest.mark.parametrize("configured", [None, "", "   "])
 @pytest.mark.parametrize("supplied", [None, "", "unexpected-token"])
 def test_sysop_read_token_unconfigured_denies_before_signing(monkeypatch, configured, supplied):
