@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   getCameraWallPreferences, getDeviceRegistryReviews, saveCameraWallPreferences,
   type CameraDashboard, type CameraRecord, type CameraWallPreferences,
   type DeviceRegistryAnnotation, type Go2RTCStatus,
 } from "./api";
-import { assessPrivatePlayback } from "./cameraPlaybackReview";
+import { assessPrivatePlayback, cameraBinding } from "./cameraPlaybackReview";
 import { cameraWallHealthReview } from "./cameraWallHealthReview";
 
 const defaults: CameraWallPreferences = { favorite_camera_ids: [], compact: false, revision: 0 };
@@ -21,11 +21,14 @@ export function cameraRoom(camera: CameraRecord, annotations: DeviceRegistryAnno
   return note?.room_label?.trim() || "Unassigned cameras";
 }
 
-export function CameraWallV2({ cameras, dashboard, transport, userId }: {
+type PreviewSelection = { id: number; binding: string; userId: number };
+
+export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompare = false }: {
   cameras: CameraRecord[];
   dashboard: CameraDashboard | null;
   transport: Go2RTCStatus | null;
   userId: number;
+  allowCompare?: boolean;
 }) {
   const [annotations, setAnnotations] = useState<DeviceRegistryAnnotation[]>([]);
   const [roomsVerified, setRoomsVerified] = useState(false);
@@ -37,7 +40,16 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [followUps, setFollowUps] = useState<number[]>([]);
   const [roomFilter, setRoomFilter] = useState("all");
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [primary, setPrimary] = useState<PreviewSelection | null>(null);
+  const [comparison, setComparison] = useState<PreviewSelection | null>(null);
+  const [clock, setClock] = useState(Date.now);
+  const stopPreviews = useCallback(() => { setPrimary(null); setComparison(null); }, []);
+  const activeId = primary?.id ?? null;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -49,7 +61,7 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
     setSaved(defaults);
     setFavorites([]);
     setCompact(false);
-    setActiveId(null);
+    stopPreviews();
     setRoomFilter("all");
     setFavoriteOnly(false);
     setAttentionOnly(false);
@@ -69,13 +81,13 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
       }
     }).catch(() => { if (!controller.signal.aborted) setNotice("Private layout could not be loaded. Saving is unavailable."); });
     return () => controller.abort();
-  }, [userId]);
+  }, [userId, stopPreviews]);
 
   useEffect(() => {
-    const stopWhenHidden = () => { if (document.hidden) setActiveId(null); };
+    const stopWhenHidden = () => { if (document.hidden) stopPreviews(); };
     document.addEventListener("visibilitychange", stopWhenHidden);
     return () => document.removeEventListener("visibilitychange", stopWhenHidden);
-  }, []);
+  }, [stopPreviews]);
 
   const healthById = useMemo(() => new Map((dashboard?.cameras ?? []).map((item) => [item.camera_id, item])), [dashboard]);
   const groups = useMemo(() => {
@@ -88,7 +100,7 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
   }, [cameras, annotations, roomsVerified]);
   const visible = groups.map(([room, entries]) => [room, entries.filter((camera) =>
     (!favoriteOnly || favorites.includes(camera.id)) &&
-    (!attentionOnly || cameraWallHealthReview(healthById.get(camera.id), Date.now(), dashboard?.stale_after_seconds ?? 300).attention))] as const)
+    (!attentionOnly || cameraWallHealthReview(healthById.get(camera.id), clock, dashboard?.stale_after_seconds ?? 300).attention))] as const)
     .filter(([room, entries]) => (roomFilter === "all" || room === roomFilter) && entries.length > 0);
   const active = cameras.find((camera) => camera.id === activeId);
   const activeHealth = active ? healthById.get(active.id) : undefined;
@@ -96,17 +108,42 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
   // previous go2rtc status read still said online.
   const safeTransport = dashboard?.transport_online === false ? null : transport;
   const activePlayback = active ? assessPrivatePlayback(
-    active, activeHealth, safeTransport, window.location.hostname, dashboard?.stale_after_seconds ?? 300,
+    active, activeHealth, safeTransport, window.location.hostname, dashboard?.stale_after_seconds ?? 300, clock,
   ) : null;
-  const activeReady = !!active && !!activePlayback?.ready;
+  const activeReady = !!active && !!activePlayback?.ready &&
+    primary?.userId === userId && primary.binding === cameraBinding(active) && !document.hidden;
+  const secondary = cameras.find((camera) => camera.id === comparison?.id);
+  const secondaryPlayback = secondary ? assessPrivatePlayback(
+    secondary, healthById.get(secondary.id), safeTransport, window.location.hostname,
+    dashboard?.stale_after_seconds ?? 300, clock,
+  ) : null;
+  const secondaryReady = allowCompare && activeReady && !!secondary &&
+    secondary.id !== activeId && comparison?.userId === userId &&
+    comparison.binding === cameraBinding(secondary) && !!secondaryPlayback?.ready;
 
   useEffect(() => {
-    if (activeId !== null && !activeReady) setActiveId(null);
-  }, [activeId, activeReady]);
+    if (primary && !activeReady) stopPreviews();
+    else if (comparison && !secondaryReady) setComparison(null);
+  }, [primary, comparison, activeReady, secondaryReady, stopPreviews]);
+
+  function selectPrimary(camera: CameraRecord) {
+    if (camera.id === activeId) { stopPreviews(); return; }
+    setClock(Date.now());
+    setComparison(null);
+    setPrimary({ id: camera.id, binding: cameraBinding(camera), userId });
+  }
+
+  function selectComparison(camera: CameraRecord) {
+    if (!allowCompare || !activeReady || camera.id === activeId) return;
+    if (camera.id === comparison?.id) { setComparison(null); return; }
+    if (comparison) return;
+    setClock(Date.now());
+    setComparison({ id: camera.id, binding: cameraBinding(camera), userId });
+  }
 
   async function saveLayout() {
     if (!preferencesVerified || busy) return;
-    setActiveId(null);
+    stopPreviews();
     setBusy(true);
     setNotice("");
     try {
@@ -130,7 +167,7 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
       <div>
         <p className="eyebrow">Build 141 · Private camera wall</p>
         <h2>Room and site camera groups</h2>
-        <p>Camera health is an observation, not proof of moving video. Only one deliberately selected private stream can open.</p>
+        <p>Camera health is an observation, not proof of moving video. Start a single private preview, then an owner or administrator may explicitly add one comparison camera.</p>
         <p>Build 214 · Health and playback follow-up is read-only. Last-good frames are unverified unless separately provided by a trusted source.</p>
       </div>
       <details className="camera-acceptance-help">
@@ -139,20 +176,20 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
           <li>Assign room labels in Devices → Device 360. Unassigned cameras remain grouped separately.</li>
           <li>Choose a room or favorites; only IDs and density are saved to your signed-in account.</li>
           <li>Inspect health, select a camera, then start one private preview on the Windows Hub browser.</li>
-          <li>Stop the preview before leaving. Switching cameras, losing transport health or hiding the tab stops playback.</li>
+          <li>Comparison is optional, limited to two cameras, and never starts automatically. Stop previews before leaving; stale evidence, identity changes and hiding the tab stop affected playback.</li>
           <li>If playback fails, check go2rtc loopback-only status, a fresh probe, local browser and source certificate/transport settings. Never expose RTSP addresses or ports publicly.</li>
         </ol>
       </details>
     </header>
     <div className="camera-wall-controls">
       <label>Room or site
-        <select value={roomFilter} onChange={(e) => { setRoomFilter(e.target.value); setActiveId(null); }}>
+        <select value={roomFilter} onChange={(e) => { setRoomFilter(e.target.value); stopPreviews(); }}>
           <option value="all">All groups</option>
           {groups.map(([room]) => <option key={room} value={room}>{room}</option>)}
         </select>
       </label>
-      <label className="camera-wall-check"><input type="checkbox" checked={favoriteOnly} onChange={(e) => { setFavoriteOnly(e.target.checked); setActiveId(null); }} /> Favorites only</label>
-      <label className="camera-wall-check"><input type="checkbox" checked={attentionOnly} onChange={(e) => { setAttentionOnly(e.target.checked); setActiveId(null); }} /> Needs attention only</label>
+      <label className="camera-wall-check"><input type="checkbox" checked={favoriteOnly} onChange={(e) => { setFavoriteOnly(e.target.checked); stopPreviews(); }} /> Favorites only</label>
+      <label className="camera-wall-check"><input type="checkbox" checked={attentionOnly} onChange={(e) => { setAttentionOnly(e.target.checked); stopPreviews(); }} /> Needs attention only</label>
       <label className="camera-wall-check"><input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} /> Compact cards</label>
       <button type="button" disabled={!preferencesVerified || busy || (saved.compact === compact && JSON.stringify(saved.favorite_camera_ids) === JSON.stringify(favorites))} onClick={() => void saveLayout()}>
         {busy ? "Saving…" : "Save private layout"}
@@ -172,8 +209,8 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
       <div className={`camera-wall-grid${compact ? " is-compact" : ""}`}>
         {entries.map((camera) => {
           const health = healthById.get(camera.id);
-          const playback = assessPrivatePlayback(camera, health, safeTransport, window.location.hostname, dashboard?.stale_after_seconds ?? 300);
-          const review = cameraWallHealthReview(health, Date.now(), dashboard?.stale_after_seconds ?? 300);
+          const playback = assessPrivatePlayback(camera, health, safeTransport, window.location.hostname, dashboard?.stale_after_seconds ?? 300, clock);
+          const review = cameraWallHealthReview(health, clock, dashboard?.stale_after_seconds ?? 300);
           const isActive = camera.id === activeId && activeReady;
           return <article key={camera.id} className="camera-wall-card">
             <div className="camera-wall-card-title">
@@ -190,9 +227,15 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
             <p>{review.next}</p>
             <div className="camera-wall-card-actions">
               <button type="button" disabled={!playback.ready} aria-pressed={isActive}
-                onClick={() => setActiveId((id) => id === camera.id ? null : camera.id)}>
+                onClick={() => selectPrimary(camera)}>
                 {isActive ? "Stop preview" : "Start private preview"}
               </button>
+              {allowCompare && activeReady && camera.id !== activeId && <button type="button"
+                disabled={!playback.ready || (!!comparison && comparison.id !== camera.id)}
+                aria-pressed={secondaryReady && comparison?.id === camera.id}
+                onClick={() => selectComparison(camera)}>
+                {comparison?.id === camera.id ? "Stop comparison" : "Add private comparison"}
+              </button>}
               <button type="button" disabled={!preferencesVerified || (favorites.length >= 24 && !favorites.includes(camera.id))}
                 aria-pressed={favorites.includes(camera.id)}
                 onClick={() => setFavorites((old) => old.includes(camera.id) ? old.filter((id) => id !== camera.id) : [...old, camera.id])}>
@@ -208,11 +251,20 @@ export function CameraWallV2({ cameras, dashboard, transport, userId }: {
       </div>
     </section>)}
     {activeReady && activePlayback?.viewerUrl && active ? <section className="camera-wall-focus" aria-label="Selected large private playback">
-      <div><h3>{active.display_name} — selected private view</h3><button type="button" onClick={() => setActiveId(null)}>Stop large preview</button></div>
+      <div><h3>{active.display_name} — selected private view</h3><button type="button" onClick={() => stopPreviews()}>Stop large preview</button></div>
       <iframe key={active.id} title={`${active.display_name} live view`} src={activePlayback.viewerUrl}
         loading="lazy" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
-        onError={() => { setActiveId(null); setNotice("Private playback did not load. Check browser certificate and local transport; no address was displayed."); }} />
-      <p>Moving video still requires human confirmation. No background wall streams or auto-reconnect.</p>
+        onError={() => { stopPreviews(); setNotice("Private playback did not load. Check browser certificate and local transport; no address was displayed."); }} />
+      {secondaryReady && secondaryPlayback?.viewerUrl && secondary && <div>
+        <h3>{secondary.display_name} — comparison</h3>
+        <button type="button" onClick={() => setComparison(null)}>Stop comparison preview</button>
+        <iframe key={secondary.id} title={`${secondary.display_name} comparison view`} src={secondaryPlayback.viewerUrl}
+          loading="lazy" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
+          onError={() => { setComparison(null); setNotice("Comparison playback did not load. Recheck the private source before retrying."); }} />
+      </div>}
+      <p>Moving video still requires human confirmation. Use the session follow-up flags for suspected print problems;
+        no image analysis, recording, automatic print-failure diagnosis, or machine commands are enabled.
+        No background wall streams or auto-reconnect.</p>
     </section> : null}
   </section>;
 }
