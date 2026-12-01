@@ -127,4 +127,46 @@ describe("Build 141 private Camera Wall", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear session follow-ups" }));
     expect(screen.getByRole("region", { name: "Private camera owner follow-up summary" })).toHaveTextContent("0 flagged this session");
   });
+
+  test("Build 402 requires explicit owner comparison, closes stale or changed sources, and does not reconnect", async () => {
+    const writes = mockPreferences();
+    const cameras = [camera(1), camera(2)];
+    const { rerender } = render(<CameraWallV2 cameras={cameras} dashboard={dashboard()} transport={transport} userId={1} allowCompare />);
+    const hall = await screen.findByRole("region", { name: "Hall camera group" });
+    const workshop = screen.getByRole("region", { name: "Unassigned cameras camera group" });
+    expect(document.querySelectorAll("iframe")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Add private comparison" })).not.toBeInTheDocument();
+    fireEvent.click(within(hall).getByRole("button", { name: "Start private preview" }));
+    expect(document.querySelectorAll("iframe")).toHaveLength(1);
+    fireEvent.click(within(workshop).getByRole("button", { name: "Add private comparison" }));
+    expect(document.querySelectorAll("iframe")).toHaveLength(2);
+    expect(screen.getByTitle("Workshop Camera comparison view")).toHaveAttribute("src", "http://127.0.0.1:1984/stream.html?src=camera-2");
+    rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard("failed")} transport={transport} userId={1} allowCompare />);
+    await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(1));
+    rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard()} transport={transport} userId={1} allowCompare />);
+    expect(document.querySelectorAll("iframe")).toHaveLength(1);
+    fireEvent.click(within(workshop).getByRole("button", { name: "Add private comparison" }));
+    expect(document.querySelectorAll("iframe")).toHaveLength(2);
+    rerender(<CameraWallV2 cameras={[{ ...cameras[0], endpoint_uuid: "changed" }, cameras[1]]} dashboard={dashboard()} transport={transport} userId={1} allowCompare />);
+    await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(0));
+    expect(writes()).toBe(0);
+  });
+
+  test("Build 402 removes comparison when permission is lost and stops both on account change", async () => {
+    mockPreferences();
+    const cameras = [camera(1), camera(2)];
+    const { rerender } = render(<CameraWallV2 cameras={cameras} dashboard={dashboard()} transport={transport} userId={1} allowCompare />);
+    const hall = await screen.findByRole("region", { name: "Hall camera group" });
+    const workshop = screen.getByRole("region", { name: "Unassigned cameras camera group" });
+    fireEvent.click(within(hall).getByRole("button", { name: "Start private preview" }));
+    fireEvent.click(within(workshop).getByRole("button", { name: "Add private comparison" }));
+    expect(document.querySelectorAll("iframe")).toHaveLength(2);
+    rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard()} transport={transport} userId={1} />);
+    await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: "Add private comparison" })).not.toBeInTheDocument();
+    rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard()} transport={transport} userId={2} allowCompare />);
+    await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(0));
+    await screen.findByRole("region", { name: "Hall camera group" });
+  });
+
 });
