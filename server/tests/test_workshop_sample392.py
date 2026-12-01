@@ -98,6 +98,46 @@ def test_sample_association_uses_admitted_receipt_and_revision(tmp_path, monkeyp
         job = db.get(WorkshopJob, jid)
         assert job.status == "active" and job.progress_percent == 30
         assert job.revision == 3
+    # A new job revision alone does not make a previously used disposition reusable.
+    repeat = client.post(path + "/recovery", json={**review, "expected_revision": 3})
+    assert repeat.status_code == 409
+    assert repeat.json()["detail"] == "HOLD_RECOVERY_ALREADY_RECORDED"
+    with sessions() as db:
+        assert db.get(WorkshopJob, jid).revision == 3
+
+    # A newly admitted and linked observation supersedes the previous association.
+    assert (
+        client.post(
+            "/api/v1/workshop-gateway-370/receipt",
+            json=signed(key, devices=[device], nonce="b" * 32),
+        ).status_code
+        == 202
+    )
+    fresh = client.get(path).json()["receipt"]
+    assert (
+        client.post(
+            path + "/link",
+            json={**request, "expected_revision": 3, "receipt_id": fresh["receiptId"]},
+        ).status_code
+        == 201
+    )
+    stale = client.post(path + "/recovery", json={**review, "expected_revision": 4})
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == "HOLD_SUPERSEDED_SAMPLE_ASSOCIATION"
+    latest_link = client.get(path).json()["links"][0]["linkId"]
+    with sessions() as db:
+        job = db.get(WorkshopJob, jid)
+        equipment = db.get(WorkshopEquipment, job.equipment_id)
+        equipment.disabled = True
+        db.commit()
+    disabled = client.post(
+        path + "/recovery",
+        json={**review, "expected_revision": 4, "link_id": latest_link},
+    )
+    assert disabled.status_code == 409
+    assert disabled.json()["detail"] == "HOLD_ACTIVE_SAMPLE_EQUIPMENT_REQUIRED"
+    with sessions() as db:
+        assert db.get(WorkshopJob, jid).revision == 4
     client.post("/api/v1/auth/logout")
     assert client.post(path + "/recovery", json=review).status_code in (401, 403)
 
