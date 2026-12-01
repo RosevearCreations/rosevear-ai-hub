@@ -114,7 +114,10 @@ def build_sysop_telemetry423(
 
 def _authorized(actual: str | None) -> bool:
     expected = os.environ.get("ROSEVEAR_SYSOP_TELEMETRY_READ_TOKEN")
-    return not expected or bool(actual and secrets.compare_digest(actual, expected))
+    if not expected or not expected.strip() or not actual:
+        return False
+    # Compare bytes to avoid a TypeError on non-ASCII header input.
+    return secrets.compare_digest(actual.encode("utf-8"), expected.encode("utf-8"))
 
 
 @router.get("")
