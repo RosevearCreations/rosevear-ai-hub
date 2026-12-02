@@ -117,9 +117,7 @@ def _recovery_holds404(db, equipment, now: datetime) -> list[str]:
     if equipment.readiness_status == "blocked":
         holds.append("INSPECTION_BLOCKED")
     plan = db.scalar(
-        select(WorkshopMaintenancePlan).where(
-            WorkshopMaintenancePlan.equipment_id == equipment.id
-        )
+        select(WorkshopMaintenancePlan).where(WorkshopMaintenancePlan.equipment_id == equipment.id)
     )
     due = plan.next_due_at if plan else equipment.maintenance_due_at
     if due is not None:
