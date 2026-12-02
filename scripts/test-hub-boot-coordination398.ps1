@@ -21,3 +21,30 @@ try {
     Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
 }
 Write-Output 'Build398 coordination fixtures passed; no devices or tasks changed.'
+
+# Build406: test actual readiness aggregation without touching any services.
+$healthy = @{
+    VmProbe={ $true }; OllamaProbe={ $true }; ApiProbe={ $true }
+    WebProbe={ $true }; CameraProbe={ $true }; VpnProbe={ $true }
+    Attempts=2; DelaySeconds=0
+}
+if (@(Get-HubPostBootHolds406 @healthy).Count -ne 0) { throw 'HEALTHY_BOOT_HELD' }
+$failed = $healthy.Clone()
+$failed.CameraProbe = { $false }
+$failed.VpnProbe = { throw 'UNAVAILABLE' }
+$failed.ApiProbe = { 'not-a-boolean' }
+$holds = @(Get-HubPostBootHolds406 @failed)
+if ($holds.Count -ne 3 -or 'GO2RTC_FINAL_READINESS_HOLD' -notin $holds -or
+    'TAILSCALE_SERVICE_HOLD' -notin $holds -or 'API_FINAL_READINESS_HOLD' -notin $holds) {
+    throw 'FINAL_READINESS_FALSE_SUCCESS'
+}
+$script:camera406 = 0
+$delayed = $healthy.Clone()
+$delayed.CameraProbe = { $script:camera406++; $script:camera406 -eq 2 }
+if (@(Get-HubPostBootHolds406 @delayed).Count -ne 0) { throw 'DELAYED_CAMERA_RECOVERY_HELD' }
+$missing = $healthy.Clone()
+$missing.Remove('WebProbe')
+if ('WEB_FINAL_READINESS_HOLD' -notin @(Get-HubPostBootHolds406 @missing)) {
+    throw 'MISSING_PROBE_FALSE_SUCCESS'
+}
+Write-Output 'Build406 postboot readiness fixtures passed; no devices or tasks changed.'
