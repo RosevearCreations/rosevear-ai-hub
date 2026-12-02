@@ -163,15 +163,27 @@ def validate370(envelope: Envelope370, now_ms: int) -> Payload370:
 
 
 def report370(db: Session, now_ms: int) -> dict[str, object]:
-    latest = db.scalar(
-        select(WorkshopGatewayReceipt370).order_by(WorkshopGatewayReceipt370.id.desc()).limit(1)
-    )
+    collector = os.environ.get("ROSEVEAR_WORKSHOP370_COLLECTOR_ID", "")
     base: dict[str, object] = {
         "schema": "rosevear.hub.workshop-report.v370",
         "physicalDevicesVerified": False,
         "commandsSent": 0,
+        "sourceReverified405": False,
+        "observationContinuity405": "NO_CURRENT_OBSERVATION",
+        "observedGapSeconds405": None,
     }
-    if latest is None:
+    rows = []
+    if collector:
+        rows = db.scalars(
+            select(WorkshopGatewayReceipt370)
+            .where(WorkshopGatewayReceipt370.collector_id == collector)
+            .order_by(
+                WorkshopGatewayReceipt370.observed_at_ms.desc(),
+                WorkshopGatewayReceipt370.id.desc(),
+            )
+            .limit(2)
+        ).all()
+    if not rows:
         return {
             **base,
             "state": "HOLD_NOT_ENROLLED",
@@ -179,19 +191,53 @@ def report370(db: Session, now_ms: int) -> dict[str, object]:
             "receipt": None,
             "devices": [],
         }
-    age = max(0, (now_ms - latest.observed_at_ms) // 1000)
-    fresh = age <= 300 and now_ms <= latest.expires_at_ms
+    latest = rows[0]
+    age = (now_ms - latest.observed_at_ms) // 1000
+    fresh = (
+        0 <= now_ms - latest.observed_at_ms <= 90000
+        and latest.observed_at_ms < latest.expires_at_ms
+        and now_ms <= latest.expires_at_ms
+    )
+    devices = []
+    try:
+        payload = Payload370.model_validate_json(latest.payload_json)
+        if (
+            payload.collector_id != latest.collector_id
+            or payload.nonce != latest.nonce
+            or payload.observed_at_ms != latest.observed_at_ms
+            or payload.expires_at_ms != latest.expires_at_ms
+        ):
+            fresh = False
+        elif fresh:
+            devices = payload.model_dump(mode="json", exclude_unset=True)["devices"]
+    except (ValueError, TypeError):
+        fresh = False
+    gap = None
+    continuity = "OBSERVATION_MISSING_OR_EXPIRED"
+    if fresh:
+        continuity = "FIRST_CURRENT_OBSERVATION"
+        if len(rows) > 1:
+            previous = rows[1]
+            gap = (latest.observed_at_ms - previous.observed_at_ms) // 1000
+            continuity = (
+                "OBSERVATION_RESUMED_AFTER_GAP"
+                if latest.observed_at_ms > previous.expires_at_ms
+                else "CURRENT_OBSERVATION"
+            )
     return {
         **base,
         "state": "SOURCE_RECEIVED" if fresh else "HOLD_STALE_REPORT",
         "sourceIsLive": fresh,
+        "observationContinuity405": continuity,
+        "observedGapSeconds405": gap,
         "receipt": {
             "collectorId": latest.collector_id,
             "observedAtMs": latest.observed_at_ms,
+            "expiresAtMs": latest.expires_at_ms,
             "receivedAt": latest.received_at.isoformat(),
             "ageSeconds": age,
         },
-        "devices": json.loads(latest.payload_json)["devices"],
+        "devices": devices if fresh else [],
     }
 
 
