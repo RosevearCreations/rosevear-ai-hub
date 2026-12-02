@@ -3,6 +3,7 @@
 import hashlib
 import json
 import time
+from datetime import UTC, datetime
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from rosevear_ai_hub.api.workshop_gateway370 import Payload370, canonical370
+from rosevear_ai_hub.api.workshop_gateway370 import Payload370, canonical370, report370
 from rosevear_ai_hub.database import Base, build_engine, get_session
 from rosevear_ai_hub.main import create_app
 from rosevear_ai_hub.models import AuditEvent, WorkshopGatewayReceipt370
@@ -197,3 +198,64 @@ def test_collector_private_https_and_no_physical_machine_assumptions(monkeypatch
         scoped.setattr(module, "os", SimpleNamespace(name="posix"))
         assert module.windows_registry_devices() == []
     assert module.optional_octoprint() is None
+
+
+def test_build405_current_enrollment_expiry_and_resumed_observation(tmp_path, monkeypatch):
+    client, sessions, private = prepared(tmp_path, monkeypatch)
+    url = "/api/v1/workshop-gateway-370"
+    assert (
+        client.post(
+            "/api/v1/auth/bootstrap",
+            json={"username": "owner", "password": "owner-password-123"},
+        ).status_code
+        == 201
+    )
+    now = int(time.time() * 1000)
+    first = signed(private, observed=now - 70000)
+    assert client.post(url + "/receipt", json=first).status_code == 202
+    report = client.get(url + "/status").json()
+    assert report["state"] == "HOLD_STALE_REPORT"
+    assert report["devices"] == []
+    assert report["observationContinuity405"] == "OBSERVATION_MISSING_OR_EXPIRED"
+
+    resumed = signed(private, observed=now, nonce="b" * 32)
+    assert client.post(url + "/receipt", json=resumed).status_code == 202
+    report = client.get(url + "/status").json()
+    assert report["sourceIsLive"] is True
+    assert report["observationContinuity405"] == "OBSERVATION_RESUMED_AFTER_GAP"
+    assert report["observedGapSeconds405"] == 70
+    assert report["sourceReverified405"] is False
+    assert report["receipt"]["expiresAtMs"] == now + 60000
+
+    # Delayed arrival must not displace the newest observation.
+    delayed = signed(private, observed=now - 1000, nonce="c" * 32)
+    assert client.post(url + "/receipt", json=delayed).status_code == 202
+    assert client.get(url + "/status").json()["receipt"]["observedAtMs"] == now
+
+    # An older signed identity is not the currently enrolled source.
+    with monkeypatch.context() as scoped:
+        scoped.setenv("ROSEVEAR_WORKSHOP370_COLLECTOR_ID", "other-pc")
+        assert client.get(url + "/status").json()["state"] == "HOLD_NOT_ENROLLED"
+
+    future = signed(private, observed=now + 10000, nonce="d" * 32)
+    assert client.post(url + "/receipt", json=future).status_code == 202
+    with sessions() as db:
+        report = report370(db, now)
+        assert report["sourceIsLive"] is False
+        assert report["devices"] == []
+        report = report370(db, now + 10000)
+        assert report["sourceIsLive"] is True
+        report = report370(db, now + 71000)
+        assert report["sourceIsLive"] is False
+        assert report["devices"] == []
+        assert report["commandsSent"] == 0
+
+        # Invalid stored metadata must not be displayed as current telemetry.
+        row = db.scalar(
+            select(WorkshopGatewayReceipt370).where(WorkshopGatewayReceipt370.nonce == "d" * 32)
+        )
+        assert row is not None
+        row.payload_json = "{}"
+        row.received_at = datetime.now(UTC)
+        db.commit()
+        assert report370(db, now + 10000)["sourceIsLive"] is False
