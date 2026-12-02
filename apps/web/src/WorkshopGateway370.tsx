@@ -7,56 +7,99 @@ export function WorkshopGateway370({ role }: { role: AuthRole }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function refresh() {
-    setBusy(true);
-    try {
-      setReport(await getWorkshopGateway370());
-      setError("");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Printer PC gateway unavailable.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [clock, setClock] = useState(Date.now);
 
   useEffect(() => {
-    if (role === "owner") void refresh();
-  }, [role]);
+    if (role !== "owner") {
+      setReport(null);
+      setError("");
+      setBusy(false);
+      return;
+    }
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function refresh() {
+      if (controller.signal.aborted) return;
+      if (document.hidden) {
+        timer = window.setTimeout(refresh, 30000);
+        return;
+      }
+      setBusy(true);
+      try {
+        const next = await getWorkshopGateway370(controller.signal);
+        if (!controller.signal.aborted) {
+          setReport(next);
+          setError("");
+          setClock(Date.now());
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setReport(null);
+          setError("Printer PC gateway readback unavailable. Current observations are unknown.");
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setBusy(false);
+          timer = window.setTimeout(refresh, 30000);
+        }
+      }
+    }
+    const tick = window.setInterval(() => setClock(Date.now()), 1000);
+    void refresh();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.clearInterval(tick);
+    };
+  }, [role, refreshVersion]);
+
+  const receipt = report?.receipt;
+  const fresh = report?.sourceIsLive === true && receipt != null &&
+    Number.isFinite(receipt.expiresAtMs) && clock >= receipt.observedAtMs &&
+    clock <= (receipt.expiresAtMs ?? 0) && clock - receipt.observedAtMs <= 90000;
+  const devices = fresh ? report?.devices ?? [] : [];
+  const displayState = report?.sourceIsLive && !fresh ? "HOLD_STALE_REPORT" : report?.state;
+  const continuity = fresh ? report?.observationContinuity405 : "OBSERVATION_MISSING_OR_EXPIRED";
 
   if (role !== "owner") return null;
   return <section className="panel" id="workshop-gateway370"
     aria-label="Read-only printer PC workshop observations">
     <header className="device-registry-heading">
       <div>
-        <p className="eyebrow">Build 370 · Printer PC source gateway</p>
+        <p className="eyebrow">Build 405 · Printer PC observation monitoring</p>
         <h2>Workshop PC — ports and machines</h2>
         <p>Signed Windows serial/print queue inventory, optional local OctoPrint telemetry,
           and explicit equipment awaiting verification. No machinery controls.</p>
       </div>
-      <button type="button" disabled={busy} onClick={() => void refresh()}>
+      <button type="button" disabled={busy} onClick={() => setRefreshVersion(n => n + 1)}>
         {busy ? "Checking…" : "Refresh"}
       </button>
     </header>
     {error && <p role="alert" className="auth-error">{error}</p>}
     {!report ? <p role="status">No gateway data yet.</p> : <>
-      <p role="status"><strong>{report.state.replaceAll("_", " ")}</strong>
+      <p role="status"><strong>{displayState?.replaceAll("_", " ")}</strong>
         {report.receipt ? " · Source " + report.receipt.collectorId
           + " · Last receipt " + new Date(report.receipt.receivedAt).toLocaleString()
-          + " · " + report.receipt.ageSeconds + "s old" : " · Collector not enrolled."}
+          + " · " + Math.max(0, Math.floor((clock - report.receipt.observedAtMs) / 1000)) + "s old" : " · Collector not enrolled."}
       </p>
+      <p>Observation continuity: {continuity?.replaceAll("_", " ") ?? "UNKNOWN"}.
+        {fresh && report.observedGapSeconds405 != null ? " Interval between receipts: " + report.observedGapSeconds405 + "s." : ""}
+        {" "}An observation gap is not measured PC or printer downtime. The prior signature admission is not reverified by this display.
+        The visible owner view refreshes every 30 seconds; no machine is contacted by the browser.</p>
       <p>Windows port enumeration means the interface was listed, not that a device is
         physically verified, safe, printing, or available to another application.
         Laser, 3D printer, scanner, Cricut and cameras remain unverified unless an
         appropriate supported read-only source reports them.</p>
       <div className="dashboard-grid">
-        <article className="panel"><h3>Serial ports</h3><p>{report.devices.filter(x => x.kind === "serial").length}</p></article>
-        <article className="panel"><h3>Printer queues</h3><p>{report.devices.filter(x => x.kind === "printer_queue").length}</p></article>
-        <article className="panel"><h3>Local print APIs</h3><p>{report.devices.filter(x => x.kind === "octoprint").length}</p></article>
-        <article className="panel"><h3>Unverified equipment notes</h3><p>{report.devices.filter(x => x.kind === "manual_note").length}</p></article>
+        <article className="panel"><h3>Serial ports</h3><p>{devices.filter(x => x.kind === "serial").length}</p></article>
+        <article className="panel"><h3>Printer queues</h3><p>{devices.filter(x => x.kind === "printer_queue").length}</p></article>
+        <article className="panel"><h3>Local print APIs</h3><p>{devices.filter(x => x.kind === "octoprint").length}</p></article>
+        <article className="panel"><h3>Unverified equipment notes</h3><p>{devices.filter(x => x.kind === "manual_note").length}</p></article>
       </div>
       <div role="region" aria-label="Workshop equipment source list">
-        {report.devices.length === 0 && <p>No Windows printer-PC receipts yet.</p>}
-        {report.devices.map(item => <article className="panel" key={item.kind + ":" + item.device_id}>
+        {devices.length === 0 && <p>No current Windows printer-PC observations. Equipment availability is unknown.</p>}
+        {devices.map(item => <article className="panel" key={item.kind + ":" + item.device_id}>
           <h3>{item.label}</h3>
           <p>{item.kind.replaceAll("_", " ")} · {item.device_id} ·
             {" " + item.presence.replaceAll("_", " ")} · Source {item.proof.replaceAll("_", " ")}
