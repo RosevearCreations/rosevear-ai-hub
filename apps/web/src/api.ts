@@ -3853,8 +3853,11 @@ export type WorkshopGateway370Report = {
   schema: "rosevear.hub.workshop-report.v370";
   state: "HOLD_NOT_ENROLLED" | "SOURCE_RECEIVED" | "HOLD_STALE_REPORT";
   sourceIsLive: boolean; physicalDevicesVerified: false; commandsSent: 0;
+  sourceReverified405?: false;
+  observationContinuity405?: string;
+  observedGapSeconds405?: number | null;
   receipt: null | {
-    collectorId: string; observedAtMs: number; receivedAt: string; ageSeconds: number;
+    collectorId: string; observedAtMs: number; expiresAtMs?: number; receivedAt: string; ageSeconds: number;
   };
   devices: Array<{
     kind: "serial" | "printer_queue" | "octoprint" | "manual_note";
@@ -3864,8 +3867,8 @@ export type WorkshopGateway370Report = {
     progress_percent?: number | null; nozzle_c?: number | null; bed_c?: number | null;
   }>;
 };
-export function getWorkshopGateway370(): Promise<WorkshopGateway370Report> {
-  return authJson("GET", "/api/v1/workshop-gateway-370/status");
+export function getWorkshopGateway370(signal?: AbortSignal): Promise<WorkshopGateway370Report> {
+  return authJson("GET", "/api/v1/workshop-gateway-370/status", undefined, signal);
 }
 
 export type WorkshopEnrollment371Report = {
