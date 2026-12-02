@@ -20,6 +20,7 @@ from rosevear_ai_hub.models import (
     WorkshopEquipment,
     WorkshopGatewayReceipt370,
     WorkshopJob,
+    WorkshopMaintenancePlan,
 )
 
 router = APIRouter(prefix="/api/v1/workshop-sample-392", tags=["workshop-sample392"])
@@ -108,6 +109,24 @@ def _fresh(row, now):
     )
 
 
+def _recovery_holds404(db, equipment, now: datetime) -> list[str]:
+    """Registry and due-date holds only; absence is not a safety certification."""
+    if equipment is None or equipment.disabled:
+        return ["EQUIPMENT_DISABLED_OR_UNAVAILABLE"]
+    holds = []
+    if equipment.readiness_status == "blocked":
+        holds.append("INSPECTION_BLOCKED")
+    plan = db.scalar(
+        select(WorkshopMaintenancePlan).where(WorkshopMaintenancePlan.equipment_id == equipment.id)
+    )
+    due = plan.next_due_at if plan else equipment.maintenance_due_at
+    if due is not None:
+        due = due.replace(tzinfo=UTC) if due.tzinfo is None else due.astimezone(UTC)
+        if due <= now:
+            holds.append("MAINTENANCE_OVERDUE")
+    return holds
+
+
 @router.get("")
 def board392(_owner: Owner, db: DB, response: Response):
     response.headers["Cache-Control"] = "no-store"
@@ -130,6 +149,7 @@ def board392(_owner: Owner, db: DB, response: Response):
                     "title": job.title,
                     "stage": job.status,
                     "progressPercent": job.progress_percent,
+                    "recoveryHolds404": _recovery_holds404(db, equipment, datetime.now(UTC)),
                 }
             )
     events = db.scalars(
@@ -284,6 +304,10 @@ def recovery392(body: Recovery392, actor: Owner, db: DB, response: Response):
         equipment = db.get(WorkshopEquipment, job.equipment_id)
         if job.category != "3d_print" or not equipment or equipment.disabled:
             raise HTTPException(409, "HOLD_ACTIVE_SAMPLE_EQUIPMENT_REQUIRED")
+        if body.disposition == "continue_locally" and _recovery_holds404(
+            db, equipment, datetime.now(UTC)
+        ):
+            raise HTTPException(409, "HOLD_EQUIPMENT_MAINTENANCE_OR_INSPECTION")
         latest_link = db.scalar(
             select(AuditEvent.id)
             .where(AuditEvent.event_type == EVENT, AuditEvent.object_id == str(job.id))

@@ -8,7 +8,7 @@ const api = vi.mocked(workshopSample392);
 const board = {
   physicalFitVerified: false, machineControlEnabled: false,
   source: "PREVIOUSLY_ADMITTED_SIGNED_RECEIPT_NOT_REVERIFIED",
-  jobs: [{ jobId: 1, revision: 3, title: "Synthetic sample", stage: "hold", progressPercent: 0 }],
+  jobs: [{ jobId: 1, revision: 3, title: "Synthetic sample", stage: "hold", progressPercent: 0, recoveryHolds404: [] }],
   receipt: { receiptId: 2, observedAtMs: 1700000000000, fresh: false,
     devices: [{ deviceId: "queue", label: "Synthetic queue", status: "observed", progressPercent: null }] },
   links: [{ linkId: 4, sampleReference: "DND-TEST", jobId: 1, receiptId: 2,
@@ -82,6 +82,18 @@ describe("Build 392 sample observation (synthetic jsdom)", () => {
     expect(screen.getByLabelText("Associated sample")).toHaveValue("");
     expect(screen.getByLabelText(/I checked the sample/)).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Record recovery disposition" })).toBeDisabled();
+  });
+  it("Build 404 blocks continuation when maintenance is overdue", async () => {
+    await readBoard({ ...board, jobs: [{ ...board.jobs[0], recoveryHolds404: ["MAINTENANCE_OVERDUE"] }] });
+    await screen.findByText(/120 s since previous observation/);
+    fireEvent.change(screen.getByLabelText("Associated sample"), { target: { value: "4" } });
+    fireEvent.change(screen.getByLabelText("Disposition"), { target: { value: "continue_locally" } });
+    for (const label of [/I checked the sample/, /I inspected its actual condition/, /I checked fit/, /I checked for an existing/]) {
+      fireEvent.click(screen.getByLabelText(label));
+    }
+    expect(screen.getByText(/MAINTENANCE OVERDUE/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Record recovery disposition" })).toBeDisabled();
+    expect(api).toHaveBeenCalledTimes(1);
   });
   it("fails closed on an unsafe response", async () => {
     await readBoard({ ...board, machineControlEnabled: true });

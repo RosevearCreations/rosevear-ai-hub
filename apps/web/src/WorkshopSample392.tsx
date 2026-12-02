@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { workshopSample392 } from "./api";
 
-type Job = {jobId: number; revision: number; title: string; stage: string; progressPercent: number};
+type Job = {jobId: number; revision: number; title: string; stage: string; progressPercent: number; recoveryHolds404?: string[]};
 type Device = {deviceId: string; label: string; status: string; progressPercent: number | null};
 type Receipt = {receiptId: number; observedAtMs: number; fresh: boolean; devices: Device[]};
 type Link = {linkId: number; sampleReference: string; jobId: number; receiptId: number; observedAtMs: number; deviceStatus: string; ownerJobStage: string};
@@ -18,7 +18,9 @@ function parseBoard(raw: unknown): Board {
       !Array.isArray(v.links) || v.links.length > 100 || !Array.isArray(v.observationHistory) || v.observationHistory.length > 30 || !Array.isArray(v.recoveryReviews) || v.recoveryReviews.length > 100) throw new Error("HOLD");
   for (const j of v.jobs) {
     if (!j || !Number.isSafeInteger(j.jobId) || !Number.isSafeInteger(j.revision) ||
-        typeof j.title !== "string" || typeof j.stage !== "string") throw new Error("HOLD");
+        typeof j.title !== "string" || typeof j.stage !== "string" ||
+        (j.recoveryHolds404 !== undefined && (!Array.isArray(j.recoveryHolds404) ||
+          j.recoveryHolds404.some((hold: unknown) => typeof hold !== "string")))) throw new Error("HOLD");
   }
   if (v.receipt !== null) {
     const r = v.receipt as Receipt;
@@ -62,6 +64,9 @@ export function WorkshopSample392() {
     r.link_id === selectedAssociation?.linkId && r.disposition !== "hold");
   const recoveryBlocked = !selectedAssociation || selectedAssociation.linkId !== latestAssociation?.linkId ||
     !!priorDecision;
+  const recoveryEquipmentHolds = board?.jobs.find(j => j.jobId === selectedAssociation?.jobId)?.recoveryHolds404;
+  const continuationBlocked = decision === "continue_locally" &&
+    (!recoveryEquipmentHolds || recoveryEquipmentHolds.length > 0);
   function resetRecovery() {
     setReviewId("");
     setChecks([false, false, false, false]);
@@ -106,7 +111,7 @@ export function WorkshopSample392() {
   async function recovery() {
     const association = board?.links.find(l => String(l.linkId) === reviewId);
     const job = board?.jobs.find(j => j.jobId === association?.jobId);
-    if (busy || !association || !job || (decision !== "hold" && (recoveryBlocked || !checks.every(Boolean)))) return;
+    if (busy || !association || !job || continuationBlocked || (decision !== "hold" && (recoveryBlocked || !checks.every(Boolean)))) return;
     setBusy(true);
     try {
       const raw = await workshopSample392("recovery", {
@@ -149,17 +154,18 @@ export function WorkshopSample392() {
       <h3>Local sample history</h3>
       {board.links.length === 0 && <p>No association recorded.</p>}
       {board.links.map((l, i) => <p key={String(l.jobId) + ":" + l.receiptId + ":" + i}>{l.sampleReference} · Job {l.jobId} · {l.ownerJobStage} · {l.deviceStatus} · {new Date(l.observedAtMs).toLocaleString()}</p>)}
-      <h3>Build 403 · Maker recovery evidence checklist</h3>
+      <h3>Build 404 · Maker recovery evidence checklist</h3>
       <p>Inspect the actual piece and equipment locally. Only the latest association may support a new non-hold decision. A previously recorded non-hold decision requires a fresh association. This records a reported choice, not a safety check or a restart.</p>
       <label>Associated sample<select value={reviewId} onChange={e => {setReviewId(e.target.value); setChecks([false, false, false, false]); setDecision("hold");}}>
         <option value="">Select association</option>{board.links.filter(l => board.jobs.some(j => j.jobId === l.jobId)).map(l => <option key={l.linkId} value={l.linkId}>{l.sampleReference} · Job {l.jobId}</option>)}
       </select></label>
+      {selectedAssociation && <p role="note">Equipment review: {recoveryEquipmentHolds === undefined ? "Unavailable — continuation on HOLD" : recoveryEquipmentHolds.length ? recoveryEquipmentHolds.join(", ").replaceAll("_", " ") : "No recorded maintenance/inspection hold; not a safety certification"}.</p>}
       {selectedAssociation && recoveryBlocked && <p role="note">HOLD: this association is superseded or already used for a non-hold decision. Record a fresh association before making a new non-hold decision.</p>}
       {["I checked the sample and intended design", "I inspected its actual condition", "I checked fit or dimensions", "I checked for an existing or duplicate run"].map((label, i) => <label key={label}><input type="checkbox" checked={checks[i]} onChange={e => setChecks(old => old.map((v, n) => n === i ? e.target.checked : v))}/>{label}</label>)}
       <label>Disposition<select value={decision} onChange={e => setDecision(e.target.value)}>
         <option value="hold">Hold for inspection</option><option value="continue_locally">Continue locally (no command)</option><option value="remake">Remake (decision only)</option><option value="retire">Retire sample</option>
       </select></label>
-      <button type="button" disabled={busy || !selectedAssociation || (decision !== "hold" && (recoveryBlocked || !checks.every(Boolean)))} onClick={() => void recovery()}>Record recovery disposition</button>
+      <button type="button" disabled={busy || !selectedAssociation || continuationBlocked || (decision !== "hold" && (recoveryBlocked || !checks.every(Boolean)))} onClick={() => void recovery()}>Record recovery disposition</button>
       {board.recoveryReviews.map(r => <p key={r.link_id + ":" + r.expected_revision}>{r.sampleReference} · {r.disposition} · {new Date(r.reviewedAtMs).toLocaleString()} · Maker reported</p>)}
     </>}
   </section>;
