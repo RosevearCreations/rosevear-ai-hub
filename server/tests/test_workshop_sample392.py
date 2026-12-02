@@ -1,6 +1,7 @@
 """Build 392 isolated authenticated sample-link regression, no hardware."""
 
 import time
+from datetime import UTC, datetime, timedelta
 
 from rosevear_ai_hub.models import WorkshopEquipment, WorkshopJob
 from test_workshop_gateway370 import prepared, signed
@@ -89,6 +90,32 @@ def test_sample_association_uses_admitted_receipt_and_revision(tmp_path, monkeyp
     }
     assert client.post(path + "/recovery", json=review).status_code == 409
     review["fit_checked"] = True
+    with sessions() as db:
+        job = db.get(WorkshopJob, jid)
+        equipment = db.get(WorkshopEquipment, job.equipment_id)
+        equipment.readiness_status = "blocked"
+        db.commit()
+    assert client.get(path).json()["jobs"][0]["recoveryHolds404"] == ["INSPECTION_BLOCKED"]
+    blocked = client.post(path + "/recovery", json=review)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"] == "HOLD_EQUIPMENT_MAINTENANCE_OR_INSPECTION"
+    with sessions() as db:
+        job = db.get(WorkshopJob, jid)
+        equipment = db.get(WorkshopEquipment, job.equipment_id)
+        equipment.readiness_status = "unverified"
+        equipment.maintenance_due_at = datetime.now(UTC) - timedelta(days=1)
+        db.commit()
+    assert client.get(path).json()["jobs"][0]["recoveryHolds404"] == ["MAINTENANCE_OVERDUE"]
+    overdue = client.post(path + "/recovery", json=review)
+    assert overdue.status_code == 409
+    assert overdue.json()["detail"] == "HOLD_EQUIPMENT_MAINTENANCE_OR_INSPECTION"
+    with sessions() as db:
+        job = db.get(WorkshopJob, jid)
+        assert job.revision == 2
+        equipment = db.get(WorkshopEquipment, job.equipment_id)
+        equipment.maintenance_due_at = datetime.now(UTC) + timedelta(days=1)
+        db.commit()
+    assert client.get(path).json()["jobs"][0]["recoveryHolds404"] == []
     result = client.post(path + "/recovery", json=review)
     assert result.status_code == 201, result.text
     assert result.json()["machineControlEnabled"] is False
