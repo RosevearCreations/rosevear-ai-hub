@@ -92,10 +92,10 @@ export function WorkshopGateway370({ role }: { role: AuthRole }) {
         Laser, 3D printer, scanner, Cricut and cameras remain unverified unless an
         appropriate supported read-only source reports them.</p>
       <div className="dashboard-grid">
-        <article className="panel"><h3>Serial ports</h3><p>{devices.filter(x => x.kind === "serial").length}</p></article>
-        <article className="panel"><h3>Printer queues</h3><p>{devices.filter(x => x.kind === "printer_queue").length}</p></article>
-        <article className="panel"><h3>Local print APIs</h3><p>{devices.filter(x => x.kind === "octoprint").length}</p></article>
-        <article className="panel"><h3>Unverified equipment notes</h3><p>{devices.filter(x => x.kind === "manual_note").length}</p></article>
+        <article className="panel"><h3>Serial ports</h3><p>{fresh ? devices.filter(x => x.kind === "serial").length : "Unknown"}</p></article>
+        <article className="panel"><h3>Printer queues</h3><p>{fresh ? devices.filter(x => x.kind === "printer_queue").length : "Unknown"}</p></article>
+        <article className="panel"><h3>Local print APIs</h3><p>{fresh ? devices.filter(x => x.kind === "octoprint").length : "Unknown"}</p></article>
+        <article className="panel"><h3>Unverified equipment notes</h3><p>{fresh ? devices.filter(x => x.kind === "manual_note").length : "Unknown"}</p></article>
       </div>
       <div role="region" aria-label="Workshop equipment source list">
         {devices.length === 0 && <p>No current Windows printer-PC observations. Equipment availability is unknown.</p>}
