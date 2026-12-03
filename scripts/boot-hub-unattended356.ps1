@@ -154,11 +154,35 @@ try {
     $problems.Add('GATEWAY_HOLD')
     Note 'HOLD: existing gateway readiness or private authorization did not pass.'
 }
+# Build406: the legacy recovery script can return 0 despite a camera warning.
+# Reobserve each fixed local dependency after all guarded startup steps.
+# This pass does not certify HA guest MQTT authentication, remote HTTPS,
+# live video, or pre-login recovery; those require independent evidence.
+$finalHolds406 = @(Get-HubPostBootHolds406 -VmProbe {
+    $observed = @(& $vbox showvminfo $cfg.vmUuid --machinereadable 2>$null)
+    return ($LASTEXITCODE -eq 0 -and @($observed | Where-Object { $_ -ceq 'VMState="running"' }).Count -eq 1)
+} -OllamaProbe {
+    Test-OllamaReady398
+} -ApiProbe {
+    $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/health' -TimeoutSec 4 -ErrorAction Stop
+    return ($health.status -ceq 'ok')
+} -WebProbe {
+    return ((Invoke-WebRequest -Uri 'http://127.0.0.1:5173/' -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop).StatusCode -eq 200)
+} -CameraProbe {
+    return ((Invoke-WebRequest -Uri 'http://127.0.0.1:1984/api' -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop).StatusCode -eq 200)
+} -VpnProbe {
+    $svc = Get-CimInstance Win32_Service -Filter "Name='Tailscale'" -ErrorAction Stop
+    return ($null -ne $svc -and $svc.State -eq 'Running' -and $svc.StartMode -eq 'Auto')
+})
+foreach ($hold in $finalHolds406) {
+    $problems.Add($hold)
+    Note ('HOLD: ' + $hold)
+}
 if ($problems.Count -gt 0) {
     Note ('Boot pass completed with bounded holds: ' + ($problems -join ','))
     exit 2
 }
-Note 'Boot recovery pass complete. Physical reboot acceptance still requires witness.'
+Note 'Local boot readiness pass complete. Guest MQTT, remote HTTPS, camera playback and physical pre-login reboot remain independently unverified.'
 exit 0
 } finally {
     if ($bootLease398) { $bootLease398.Dispose() }
