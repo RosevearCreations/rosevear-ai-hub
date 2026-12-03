@@ -116,3 +116,70 @@ def test_sysop_matching_token_still_requires_challenge(monkeypatch):
     assert response.status_code == 400
     assert result["state"] == "INVALID_CHALLENGE"
     assert "signature" not in result
+
+
+def test_build408_relay_preflight_never_sends_or_certifies_startup(tmp_path, monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "send-build432-sysop-relay.py"
+    spec = importlib.util.spec_from_file_location("relay408_test", path)
+    assert spec is not None and spec.loader is not None
+    relay = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(relay)
+    key_path = tmp_path / "existing.pem"
+    key_path.write_bytes(
+        Ed25519PrivateKey.generate().private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / path.name).write_text("# synthetic fixture", encoding="utf-8")
+    commit_name = "ROSEVEAR_SYSOP_TELEMETRY_SOURCE_COMMIT"
+    key_name = "ROSEVEAR_SYSOP_TELEMETRY_PRIVATE_KEY_PATH"
+    configured = {commit_name: "a" * 40, key_name: str(key_path)}
+    for name, value in configured.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(relay, "_user_environment408", configured.get)
+    monkeypatch.setattr(relay, "BASE", "https://ai-data-platform-beryl.vercel.app")
+    monkeypatch.setattr(
+        relay, "request_json", lambda *a, **kw: pytest.fail("preflight sent network request")
+    )
+    monkeypatch.setattr(
+        relay,
+        "build_sysop_telemetry423",
+        lambda **kw: pytest.fail("preflight created signed envelope"),
+    )
+    tracked = {"commit": "a" * 40, "status": ""}
+
+    def fake_git(root, *args):
+        assert root == tmp_path
+        if args[-1] == "--show-toplevel":
+            return str(tmp_path)
+        if args[-1] == "HEAD":
+            return tracked["commit"]
+        return tracked["status"]
+
+    monkeypatch.setattr(relay, "_git408", fake_git)
+    before = key_path.read_bytes()
+    report = relay.preflight408(tmp_path, windows_host=True, machine_name="DESKTOP-AE894KC")
+    assert report["state"] == "LOCAL_PREFLIGHT_PASS_NOT_STARTUP_CERTIFIED"
+    assert report["holds"] == []
+    assert report["noninteractiveStartupVerified"] is False
+    assert report["runtimeAdoptionAuthorized"] is False
+    assert report["networkRequestsSent"] == report["signaturesCreated"] == 0
+    assert str(key_path) not in str(report)
+    assert key_path.read_bytes() == before
+
+    tracked["commit"] = "b" * 40
+    tracked["status"] = " M tracked.py"
+    configured.pop(key_name)
+    held = relay.preflight408(tmp_path, windows_host=True, machine_name="DESKTOP-AE894KC")
+    assert held["state"] == "HOLD"
+    assert "CHECKOUT_DOES_NOT_MATCH_ENROLLED_COMMIT" in held["holds"]
+    assert "TRACKED_CHECKOUT_CHANGES" in held["holds"]
+    assert "SIGNER_PATH_NOT_PERSISTED_FOR_CURRENT_USER" in held["holds"]
+    denied = relay.preflight408(tmp_path, windows_host=False, machine_name="CI")
+    assert denied["holds"] == ["ORIGINAL_HOST_REQUIRED"]
