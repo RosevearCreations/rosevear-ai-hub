@@ -16,6 +16,26 @@ function Resolve-HubUnattendedSid357 {
     } catch { return '' }
 }
 
+# Build407: classify representation differences without weakening strict identity.
+# No raw arguments, file paths, account names, or command content leave this helper.
+function Get-HubBootArgumentDiagnostic407 {
+    param([AllowEmptyString()][string]$Actual,[AllowEmptyString()][string]$Expected)
+    if ([string]::IsNullOrWhiteSpace($Actual) -or [string]::IsNullOrWhiteSpace($Expected)) {
+        return 'ARGUMENTS_MISSING'
+    }
+    if ($Actual -ceq $Expected) { return 'EXACT' }
+    if ([string]::Equals($Actual,$Expected,[StringComparison]::OrdinalIgnoreCase)) {
+        return 'CASE_ONLY_DIFFERENCE'
+    }
+    if ([string]::Equals($Actual.Trim(),$Expected.Trim(),[StringComparison]::Ordinal)) {
+        return 'OUTER_WHITESPACE_DIFFERENCE'
+    }
+    if ([string]::Equals($Actual.Trim(),$Expected.Trim(),[StringComparison]::OrdinalIgnoreCase)) {
+        return 'CASE_AND_OUTER_WHITESPACE_DIFFERENCE'
+    }
+    return 'SUBSTANTIVE_OR_UNRECOGNIZED_DIFFERENCE'
+}
+
 function Test-HubUnattendedTaskIdentity357 {
     [CmdletBinding()]
     param(
@@ -25,6 +45,7 @@ function Test-HubUnattendedTaskIdentity357 {
         [Parameter(Mandatory)][string]$ExpectedArguments,
         [Parameter(Mandatory)][string]$ExpectedUserId
     )
+    $argumentDiagnostic407 = 'ACTION_UNAVAILABLE'
     $fields = [ordered]@{
         taskPresent=$false
         rootTaskPath=$false
@@ -54,6 +75,7 @@ function Test-HubUnattendedTaskIdentity357 {
                 }
             } catch { $fields.executableExact=$false }
             $fields.argumentsExact=([string]$actions[0].Arguments -ceq $ExpectedArguments)
+            $argumentDiagnostic407=Get-HubBootArgumentDiagnostic407 -Actual ([string]$actions[0].Arguments) -Expected $ExpectedArguments
         }
         if ($fields.exactlyOneTrigger) {
             $fields.triggerKindExact=(
@@ -102,6 +124,8 @@ function Test-HubUnattendedTaskIdentity357 {
         identityVerified=($reasonCodes.Count -eq 0)
         checks=[pscustomobject]$fields
         reasonCodes=@($reasonCodes)
+        argumentDiagnostic407=$argumentDiagnostic407
+        representationDifferenceAuthorizesChange407=$false
         changesMade=$false
     }
 }

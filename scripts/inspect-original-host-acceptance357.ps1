@@ -27,6 +27,8 @@ function Get-HubTaskAfterBoot357([string]$TaskName) {
         return [pscustomobject]@{
             ranAfterCurrentWindowsBoot=($lastBoot -gt [datetime]::MinValue -and
                 [datetime]$info.LastRunTime -gt $lastBoot)
+            lastTaskResultCode407=[long]$info.LastTaskResult
+            lastRunAtUtc407=$(if ($info.LastRunTime -gt [datetime]'2000-01-01') { $info.LastRunTime.ToUniversalTime().ToString('o') } else { $null })
             lastTaskResultZero=($info.LastTaskResult -eq 0 -and
                 $info.LastRunTime -gt [datetime]'2000-01-01')
         }
@@ -34,6 +36,8 @@ function Get-HubTaskAfterBoot357([string]$TaskName) {
         return [pscustomobject]@{
             ranAfterCurrentWindowsBoot=$false
             lastTaskResultZero=$false
+            lastTaskResultCode407=$null
+            lastRunAtUtc407=$null
         }
     }
 }
@@ -77,6 +81,30 @@ $peerServices=@(
         }
     }
 )
+# Inspect only the known relay worker script basename; never disclose task names,
+# arguments, principals or paths. A discovered reference does not prove identity.
+$relayReferences407=@()
+$relayInspectionAvailable407=$false
+try {
+    $relayReferences407=@(
+        foreach ($task407 in @(Get-ScheduledTask -ErrorAction Stop)) {
+            $references407=@($task407.Actions | Where-Object {
+                [string]$_.Arguments -match '(?i)(?:^|[\\/"\s])send-build432-sysop-relay\.py(?:["\s]|$)'
+            })
+            if ($references407.Count -gt 0) {
+                [pscustomobject]@{
+                    enabled=([string]$task407.State -in @('Ready','Running','Queued'))
+                    passwordBatchLogon=([string]$task407.Principal.LogonType -eq 'Password')
+                    interactiveLogon=([string]$task407.Principal.LogonType -eq 'Interactive')
+                    bootTriggerPresent=(@($task407.Triggers | Where-Object {
+                        [string]$_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger'
+                    }).Count -gt 0)
+                }
+            }
+        }
+    )
+    $relayInspectionAvailable407=$true
+} catch { $relayReferences407=@() }
 $report=[ordered]@{
     schema='rosevear.hub.original-host-acceptance357.v1'
     phase=$Phase
@@ -86,6 +114,13 @@ $report=[ordered]@{
     recoveryTask=$recovery
     bootTaskDisabled=[bool]($bootTask -and $bootTask.State -eq 'Disabled')
     recoveryTaskDisabled=[bool]($recoveryTask -and $recoveryTask.State -eq 'Disabled')
+    capturedAtUtc407=[datetime]::UtcNow.ToString('o')
+    osBootAtUtc407=$(if ($lastBoot -gt [datetime]::MinValue) { $lastBoot.ToUniversalTime().ToString('o') } else { $null })
+    relayTaskInspectionAvailable407=$relayInspectionAvailable407
+    relayWorkerReferenceCount407=$relayReferences407.Count
+    relayWorkerReferences407=@($relayReferences407 | Select-Object -First 10)
+    relayIdentityIndependentlyVerified407=$false
+    relayBeforeLoginVerified407=$false
     bootHistory=$bootHistory
     recoveryHistory=$recoveryHistory
     originalVmAndOllamaPinReady=$vmPinReady
