@@ -47,4 +47,10 @@ $missing.Remove('WebProbe')
 if ('WEB_FINAL_READINESS_HOLD' -notin @(Get-HubPostBootHolds406 @missing)) {
     throw 'MISSING_PROBE_FALSE_SUCCESS'
 }
+# A noisy/malformed probe must not be coerced into a successful Boolean.
+$noisy = $healthy.Clone()
+$noisy.OllamaProbe = { 'diagnostic'; $true }
+if ('OLLAMA_FINAL_READINESS_HOLD' -notin @(Get-HubPostBootHolds406 @noisy)) {
+    throw 'MULTIPLE_PROBE_VALUES_FALSE_SUCCESS'
+}
 Write-Output 'Build406 postboot readiness fixtures passed; no devices or tasks changed.'
