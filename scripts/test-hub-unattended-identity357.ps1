@@ -45,4 +45,25 @@ $missing=Test-HubUnattendedTaskIdentity357 -Task $null -TriggerKind Boot -Expect
 if ($missing.identityVerified -or $missing.reasonCodes -notcontains 'TASK_ABSENT') {
     throw 'SYNTHETIC_ABSENT_TASK_NOT_REJECTED'
 }
+# Build407: diagnostic categories must never confer identity or authority.
+$cases407 = @(
+    @{ Actual=$argsExpected; Expected='EXACT' },
+    @{ Actual=$argsExpected.ToUpperInvariant(); Expected='CASE_ONLY_DIFFERENCE' },
+    @{ Actual=(' ' + $argsExpected + ' '); Expected='OUTER_WHITESPACE_DIFFERENCE' },
+    @{ Actual=(' ' + $argsExpected.ToUpperInvariant() + ' '); Expected='CASE_AND_OUTER_WHITESPACE_DIFFERENCE' },
+    @{ Actual=($argsExpected + ' -UnexpectedArgument'); Expected='SUBSTANTIVE_OR_UNRECOGNIZED_DIFFERENCE' },
+    @{ Actual=''; Expected='ARGUMENTS_MISSING' }
+)
+foreach ($case407 in $cases407) {
+    $diagnostic407=Get-HubBootArgumentDiagnostic407 -Actual $case407.Actual -Expected $argsExpected
+    if ($diagnostic407 -cne $case407.Expected) { throw 'ARGUMENT_DIAGNOSTIC_407_MISMATCH' }
+}
+$fixture.Principal=$principal
+$fixture.Actions=@(New-ScheduledTaskAction -Execute $psExe -Argument $argsExpected.ToUpperInvariant())
+$caseOnly407=Test-HubUnattendedTaskIdentity357 -Task $fixture -TriggerKind Time -ExpectedExecutable $psExe -ExpectedArguments $argsExpected -ExpectedUserId $expectedUser
+if ($caseOnly407.identityVerified -or $caseOnly407.representationDifferenceAuthorizesChange407 -or
+    $caseOnly407.argumentDiagnostic407 -cne 'CASE_ONLY_DIFFERENCE' -or
+    $caseOnly407.reasonCodes -notcontains 'ARGUMENTS_MISMATCH') {
+    throw 'CASE_ONLY_DIAGNOSTIC_WEAKENED_IDENTITY'
+}
 Write-Output 'BUILD357_IN_MEMORY_WINDOWS_IDENTITY_FIXTURES_PASSED_NO_TASKS_REGISTERED'
