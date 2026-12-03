@@ -48,13 +48,23 @@ function Get-HubPostBootHolds406 {
         TAILSCALE_SERVICE_HOLD=$VpnProbe
     }
     foreach ($name in $checks.Keys) {
-        $probe = $checks[$name]
-        $ready = Wait-HubBootReady398 -Attempts $Attempts -DelaySeconds $DelaySeconds -Probe {
+        # Invoke directly: PowerShell dynamic scope and case-insensitive names
+        # otherwise let Wait-HubBootReady398's $Probe shadow the selected probe.
+        $selectedProbe = $checks[$name]
+        $ready = $false
+        for ($attempt = 0; $attempt -lt $Attempts; $attempt++) {
             try {
-                if (-not $probe) { return $false }
-                $value = @(& $probe)
-                return ($value.Count -eq 1 -and $value[0] -is [bool] -and $value[0])
-            } catch { return $false }
+                if ($null -ne $selectedProbe) {
+                    $value = @(& $selectedProbe)
+                    if ($value.Count -eq 1 -and $value[0] -is [bool] -and $value[0]) {
+                        $ready = $true
+                        break
+                    }
+                }
+            } catch { $ready = $false }
+            if ($attempt -lt $Attempts - 1 -and $DelaySeconds -gt 0) {
+                Start-Sleep -Seconds $DelaySeconds
+            }
         }
         if (-not $ready) { Write-Output $name }
     }
