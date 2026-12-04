@@ -67,3 +67,38 @@ if ($caseOnly407.identityVerified -or $caseOnly407.representationDifferenceAutho
     throw 'CASE_ONLY_DIAGNOSTIC_WEAKENED_IDENTITY'
 }
 Write-Output 'BUILD357_IN_MEMORY_WINDOWS_IDENTITY_FIXTURES_PASSED_NO_TASKS_REGISTERED'
+
+# Build409: actual in-memory Windows task primitives, never a registered task.
+$relayRoot409=Split-Path -Parent $PSScriptRoot
+$relayWorker409=Join-Path $PSScriptRoot 'send-build432-sysop-relay.py'
+$python409=Join-Path $relayRoot409 '.venv\Scripts\python.exe'
+$relayArgs409='-B "' + $relayWorker409 + '"'
+$relayAction409=New-ScheduledTaskAction -Execute $python409 -Argument $relayArgs409 -WorkingDirectory $relayRoot409
+$relayBoot409=New-ScheduledTaskTrigger -AtStartup
+$relayTime409=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 2)
+$relayPrincipal409=New-ScheduledTaskPrincipal -UserId $expectedUser -LogonType Password -RunLevel Limited
+$relaySettings409=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+$relayFixture409=[pscustomobject]@{
+    TaskPath='\'; Actions=@($relayAction409); Triggers=@($relayBoot409,$relayTime409)
+    Principal=$relayPrincipal409; Settings=$relaySettings409
+}
+$inputs409=@{ExpectedPython=$python409;ExpectedWorker=$relayWorker409;ExpectedRoot=$relayRoot409;ExpectedUserId=$expectedUser;WorkerReferenceCount=1}
+$good409=Test-HubRelayEnrollment409 -Task $relayFixture409 @inputs409
+if (-not $good409.configurationMatches -or $good409.enrollmentAuthorized -or $good409.independentPreLoginWitnessVerified) {
+    throw ('RELAY409_VALID_CONFIGURATION_REJECTED: ' + ($good409.holdCodes -join ','))
+}
+$inputs409.WorkerReferenceCount=2
+if ((Test-HubRelayEnrollment409 -Task $relayFixture409 @inputs409).configurationMatches) { throw 'RELAY409_DUPLICATE_ACCEPTED' }
+$inputs409.WorkerReferenceCount=1
+$relayFixture409.Triggers=@($relayTime409)
+if ((Test-HubRelayEnrollment409 -Task $relayFixture409 @inputs409).configurationMatches) { throw 'RELAY409_NO_BOOT_ACCEPTED' }
+$relayFixture409.Triggers=@($relayBoot409,$relayTime409)
+$relayFixture409.Principal=New-ScheduledTaskPrincipal -UserId $expectedUser -LogonType Interactive -RunLevel Limited
+if ((Test-HubRelayEnrollment409 -Task $relayFixture409 @inputs409).configurationMatches) { throw 'RELAY409_INTERACTIVE_ACCEPTED' }
+$relayFixture409.Principal=$relayPrincipal409
+$relayFixture409.Actions=@(New-ScheduledTaskAction -Execute $python409 -Argument ($relayArgs409 + ' --check-only') -WorkingDirectory $relayRoot409)
+if ((Test-HubRelayEnrollment409 -Task $relayFixture409 @inputs409).configurationMatches) { throw 'RELAY409_CHANGED_ACTION_ACCEPTED' }
+$relayFixture409.Actions=@($relayAction409)
+$relayFixture409.Settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances Parallel -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+if ((Test-HubRelayEnrollment409 -Task $relayFixture409 @inputs409).configurationMatches) { throw 'RELAY409_PARALLEL_ACCEPTED' }
+Write-Output 'BUILD409_RELAY_CONFIGURATION_FIXTURES_PASSED_NO_TASKS_REGISTERED'
