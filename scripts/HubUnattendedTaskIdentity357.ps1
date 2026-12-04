@@ -129,3 +129,84 @@ function Test-HubUnattendedTaskIdentity357 {
         changesMade=$false
     }
 }
+
+# Build409: evaluate a proposed noninteractive relay task, never register it.
+# Existing signer custody and independently observed receipts remain separate.
+function Test-HubRelayEnrollment409 {
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object]$Task,
+        [Parameter(Mandatory)][string]$ExpectedPython,
+        [Parameter(Mandatory)][string]$ExpectedWorker,
+        [Parameter(Mandatory)][string]$ExpectedRoot,
+        [Parameter(Mandatory)][string]$ExpectedUserId,
+        [ValidateRange(0,2147483647)][int]$WorkerReferenceCount
+    )
+    $flags=[ordered]@{
+        uniqueWorkerReference=($WorkerReferenceCount -eq 1)
+        taskPresent=$false
+        rootTaskPath=$false
+        actionExact=$false
+        principalSameSid=$false
+        passwordBatchLogon=$false
+        limitedRunLevel=$false
+        startupAndRecurrenceExact=$false
+        startWhenAvailable=$false
+        noConcurrentInstances=$false
+        boundedExecution=$false
+    }
+    if ($null -ne $Task) {
+        $flags.taskPresent=$true
+        try {
+            $flags.rootTaskPath=([string]$Task.TaskPath -ceq '\')
+            $actions=@($Task.Actions)
+            if ($actions.Count -eq 1 -and
+                [IO.Path]::IsPathRooted([string]$actions[0].Execute) -and
+                [IO.Path]::IsPathRooted([string]$actions[0].WorkingDirectory) -and
+                [IO.Path]::IsPathRooted($ExpectedPython) -and
+                [IO.Path]::IsPathRooted($ExpectedWorker) -and
+                [IO.Path]::IsPathRooted($ExpectedRoot)) {
+                $expectedArgs='-B "' + $ExpectedWorker + '"'
+                $flags.actionExact=(
+                    [IO.Path]::GetFullPath([string]$actions[0].Execute) -ieq [IO.Path]::GetFullPath($ExpectedPython) -and
+                    [IO.Path]::GetFullPath([string]$actions[0].WorkingDirectory) -ieq [IO.Path]::GetFullPath($ExpectedRoot) -and
+                    [string]$actions[0].Arguments -ceq $expectedArgs)
+            }
+            $sid=Resolve-HubUnattendedSid357 -Identity $ExpectedUserId
+            $actualSid=Resolve-HubUnattendedSid357 -Identity ([string]$Task.Principal.UserId)
+            $flags.principalSameSid=($sid -ne '' -and $sid -eq $actualSid)
+            $flags.passwordBatchLogon=([string]$Task.Principal.LogonType -eq 'Password')
+            $flags.limitedRunLevel=([string]$Task.Principal.RunLevel -eq 'Limited')
+            $triggers=@($Task.Triggers)
+            $boot=@($triggers | Where-Object { [string]$_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' })
+            $time=@($triggers | Where-Object { [string]$_.CimClass.CimClassName -eq 'MSFT_TaskTimeTrigger' })
+            if ($triggers.Count -eq 2 -and $boot.Count -eq 1 -and $time.Count -eq 1) {
+                $flags.startupAndRecurrenceExact=(
+                    $boot[0].Enabled -eq $true -and $time[0].Enabled -eq $true -and
+                    ($null -eq $boot[0].Repetition -or [string]::IsNullOrWhiteSpace([string]$boot[0].Repetition.Interval)) -and
+                    [string]::IsNullOrWhiteSpace([string]$boot[0].EndBoundary) -and
+                    [string]::IsNullOrWhiteSpace([string]$time[0].EndBoundary) -and
+                    [string]$time[0].Repetition.Interval -ceq 'PT2M' -and
+                    [string]::IsNullOrWhiteSpace([string]$time[0].Repetition.Duration))
+            }
+            $flags.startWhenAvailable=($Task.Settings.StartWhenAvailable -eq $true)
+            $flags.noConcurrentInstances=([string]$Task.Settings.MultipleInstances -eq 'IgnoreNew')
+            $flags.boundedExecution=([string]$Task.Settings.ExecutionTimeLimit -ceq 'PT1M')
+        } catch {
+            # Malformed or incomplete CIM evidence cannot certify enrollment.
+            $flags.actionExact=$false
+        }
+    }
+    $holds=@(foreach ($item in $flags.GetEnumerator()) {
+        if ($item.Value -ne $true) { [string]$item.Key }
+    })
+    return [pscustomobject]@{
+        schema='rosevear.hub.relay-enrollment409.v1'
+        configurationMatches=($holds.Count -eq 0)
+        checks=[pscustomobject]$flags
+        holdCodes=$holds
+        changesMade=$false
+        enrollmentAuthorized=$false
+        independentPreLoginWitnessVerified=$false
+    }
+}
