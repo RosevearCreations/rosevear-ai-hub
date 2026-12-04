@@ -102,3 +102,7 @@ $relayFixture409.Actions=@($relayAction409)
 $relayFixture409.Settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances Parallel -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
 if ((Test-HubRelayEnrollment409 -Task $relayFixture409 @inputs409).configurationMatches) { throw 'RELAY409_PARALLEL_ACCEPTED' }
 Write-Output 'BUILD409_RELAY_CONFIGURATION_FIXTURES_PASSED_NO_TASKS_REGISTERED'
+$tokens409=$null
+$parseErrors409=$null
+$null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'inspect-relay-enrollment409.ps1'),[ref]$tokens409,[ref]$parseErrors409)
+if (@($parseErrors409).Count -ne 0) { throw 'RELAY409_INSPECTOR_PARSE_FAILED' }
