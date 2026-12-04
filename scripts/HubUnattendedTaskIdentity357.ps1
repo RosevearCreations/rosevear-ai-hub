@@ -183,7 +183,7 @@ function Test-HubRelayEnrollment409 {
             if ($triggers.Count -eq 2 -and $boot.Count -eq 1 -and $time.Count -eq 1) {
                 $flags.startupAndRecurrenceExact=(
                     $boot[0].Enabled -eq $true -and $time[0].Enabled -eq $true -and
-                    [string]::IsNullOrWhiteSpace([string]$boot[0].Repetition.Interval) -and
+                    ($null -eq $boot[0].Repetition -or [string]::IsNullOrWhiteSpace([string]$boot[0].Repetition.Interval)) -and
                     [string]::IsNullOrWhiteSpace([string]$boot[0].EndBoundary) -and
                     [string]::IsNullOrWhiteSpace([string]$time[0].EndBoundary) -and
                     [string]$time[0].Repetition.Interval -ceq 'PT2M' -and
