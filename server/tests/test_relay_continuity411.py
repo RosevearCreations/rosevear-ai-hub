@@ -1,7 +1,7 @@
 """Synthetic receiver rows never stand for actual receiver-side provenance."""
 
 import importlib.util
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2] / "scripts"
 BASELINE = "a" * 40
 CANDIDATE = "b" * 40
-BOUNDARY = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+BOUNDARY = datetime(2026, 12, 5, 12, tzinfo=UTC)
 NOW = BOUNDARY + timedelta(minutes=7)
 BOOT = int((BOUNDARY - timedelta(days=2)).timestamp() * 1000)
 
@@ -119,17 +119,13 @@ def test_reject_replayed_identifiers_changed_boot_and_bad_cadence():
 
 def test_rollback_requires_explicit_pre_change_revision_and_retained_baseline():
     rows = [row(-1, CANDIDATE), *(row(n, BASELINE) for n in (1, 3, 5))]
-    result = check(
-        rows, phase="rollback", before_commit=CANDIDATE, expected_commit=BASELINE
-    )
+    result = check(rows, phase="rollback", before_commit=CANDIDATE, expected_commit=BASELINE)
     assert result["suppliedReceiverRowsConsistent"]
     assert not result["rollbackCertified"]
-    assert not check(rows, phase="rollback", expected_commit=BASELINE)[
-        "suppliedReceiverRowsConsistent"
-    ]
-    assert not check(rows, phase="rollback", before_commit=CANDIDATE)[
-        "suppliedReceiverRowsConsistent"
-    ]
+    missing_before = check(rows, phase="rollback", expected_commit=BASELINE)
+    wrong_target = check(rows, phase="rollback", before_commit=CANDIDATE)
+    assert not missing_before["suppliedReceiverRowsConsistent"]
+    assert not wrong_target["suppliedReceiverRowsConsistent"]
 
 
 def test_sender_requires_matching_receiver_response_not_only_active_state():
