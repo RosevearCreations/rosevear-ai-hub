@@ -42,10 +42,10 @@ KEYS = frozenset(
 
 
 def utc_date(value: object) -> datetime:
-    if not isinstance(value, str) or not value.endswith("Z"):
+    if not isinstance(value, str) or not value.endswith(("Z", "+00:00")):
         raise ValueError("HOLD_UTC_TIMESTAMP_REQUIRED")
     try:
-        instant = datetime.fromisoformat(value[:-1] + "+00:00")
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return instant.astimezone(timezone.utc)
     except ValueError as error:
         raise ValueError("HOLD_INVALID_UTC_TIMESTAMP") from error
@@ -158,8 +158,24 @@ def verify(
             or witnessed_events[0].get("schema") != module.SCHEMA
         ):
             raise ValueError("HOLD_SIGNED_WITNESS_NONCE_MISMATCH")
-        first_probe_at = utc_date(witnessed_events[1]["utc"])
-        last_probe_at = utc_date(witnessed_events[-1]["utc"])
+        # Build410: a hash chain alone does not establish chronological order.
+        probe_times = [utc_date(event["utc"]) for event in witnessed_events]
+        if any(a > b for a, b in zip(probe_times, probe_times[1:])):
+            raise ValueError("HOLD_WITNESS_PROBE_CHRONOLOGY")
+        if probe_times[-1] > current + timedelta(minutes=2):
+            raise ValueError("HOLD_WITNESS_PROBE_IN_FUTURE")
+        failure_at = None
+        recovery_at = None
+        for event, instant in zip(witnessed_events[1:], probe_times[1:]):
+            if event["ok"] is False:
+                failure_at = instant
+            elif event["ok"] is True and event.get("status") == "HTTP_200" and failure_at:
+                recovery_at = instant
+                break
+        if failure_at is None or recovery_at is None or recovery_at > observed:
+            raise ValueError("HOLD_WITNESS_RECOVERY_NOT_BEFORE_SIGNED_OBSERVATION")
+        first_probe_at = probe_times[1]
+        last_probe_at = probe_times[-1]
         if not (
             first_probe_at <= observed <= last_probe_at + timedelta(minutes=2)
             and last_probe_at <= issued + timedelta(minutes=2)
@@ -179,6 +195,9 @@ def verify(
         "signatureCryptographicallyVerified": True,
         "externalProbeChainVerified": True,
         "witnessClaimsSigned": True,
+        "witnessObservedAtUtc410": observed.isoformat(),
+        "witnessFailureAtUtc410": failure_at.isoformat(),
+        "witnessRecoveryAtUtc410": recovery_at.isoformat(),
         "actualWindowsLoginScreenIndependentlyCorroborated": False,
         "haMqttAndCameraContinuityIndependentlyVerified": False,
         "threeMasterWorkerEnrollmentVerified": False,
