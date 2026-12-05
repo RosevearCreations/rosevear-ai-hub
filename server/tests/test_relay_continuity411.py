@@ -148,3 +148,63 @@ def test_sender_requires_matching_receiver_response_not_only_active_state():
         ("telemetryReceiptId", receipt["receiptId"]),
     ):
         assert not sender.receipt_matches411({**receipt, field: value}, BASELINE)
+
+
+def incidents412(rows, **kwargs):
+    reviewer = load_script("review-relay-continuity411.py")
+    arguments = {
+        "expected_commit": BASELINE,
+        "window_start": BOUNDARY.isoformat(),
+        "now": (BOUNDARY + timedelta(minutes=20)).isoformat(),
+        **kwargs,
+    }
+    return reviewer.assess_incidents412(rows, **arguments)
+
+
+def test_build412_current_and_restored_cadence_never_certify_field_recovery():
+    current = incidents412([row(n, BASELINE) for n in range(0, 21, 2)])
+    assert current["state"] == "SUPPLIED_RECEIPT_CADENCE_CURRENT"
+    restored = incidents412([row(n, BASELINE) for n in (1, 3, 13, 15, 17, 19)])
+    assert restored["state"] == "RECEIPT_CADENCE_RESTORED_FIELD_HOLD"
+    assert restored["gapCount"] == 1
+    assert restored["recoverySampleCount"] == 4
+    for report in (current, restored):
+        for field in (
+            "receiverExportProvenanceVerified",
+            "completeReceiverWindowVerified",
+            "incidentClosed",
+            "originalHostRecoveryAccepted",
+            "physicalPreLoginWitnessVerified",
+            "serviceReadinessCertified",
+            "automaticRecoveryAuthorized",
+            "changesMade",
+        ):
+            assert report[field] is False
+
+
+def test_build412_missing_stale_invalid_and_incomplete_receipts_hold():
+    assert incidents412([])["state"] == "NO_RECEIPT_EVIDENCE"
+    stale = incidents412([row(n, BASELINE) for n in (0, 2, 4)])
+    assert stale["state"] == "RECEIVER_OVERDUE_REVIEW_REQUIRED"
+    incomplete = incidents412([row(n, BASELINE) for n in (13, 15, 17, 19)])
+    assert "LEADING_WINDOW_COVERAGE_UNCONFIRMED" in incomplete["holds"]
+    insufficient = incidents412([row(n, BASELINE) for n in (1, 3, 17, 19)])
+    assert insufficient["state"] == "RECOVERY_CADENCE_UNCONFIRMED"
+    rows = [row(n, BASELINE) for n in (1, 3, 13, 15, 17, 19)]
+    rows[-1]["source_signature_verified"] = False
+    assert incidents412(rows)["state"] == "RECEIVER_EVIDENCE_HOLD"
+    rows[-1] = rows[-2].copy()
+    assert incidents412(rows)["state"] == "RECEIVER_EVIDENCE_HOLD"
+
+
+def test_build412_new_boot_is_candidate_not_unattended_recovery():
+    boot = int((BOUNDARY + timedelta(minutes=10)).timestamp() * 1000)
+    rows = [row(n, BASELINE) for n in (1, 3)]
+    rows += [row(n, BASELINE, boot=boot) for n in (13, 15, 17, 19)]
+    result = incidents412(rows)
+    assert result["newBootCandidateObserved"]
+    assert result["state"] == "RECEIVER_EVIDENCE_HOLD"
+    assert not result["originalHostRecoveryAccepted"]
+    jitter = [row(n, BASELINE, boot=BOOT + n * 100) for n in range(0, 21, 2)]
+    assert not incidents412(jitter)["newBootCandidateObserved"]
+    assert incidents412(jitter)["state"] == "SUPPLIED_RECEIPT_CADENCE_CURRENT"
