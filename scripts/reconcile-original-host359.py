@@ -53,6 +53,7 @@ def same_reboot410(local_report: dict, signed_report: dict) -> bool:
             prior <= baseline <= failure < recovery <= observed <= captured
             and boot > prior + timedelta(seconds=2)
             and baseline < boot <= recovery
+            and failure <= boot
             and captured - baseline <= timedelta(hours=24)
             and captured <= datetime.now(timezone.utc) + timedelta(seconds=2)
         )
