@@ -22,7 +22,7 @@ def load(name: str):
     return module
 
 
-def fixture():
+def fixture(*, inverted_probes=False, explicit_utc_offset=False):
     v = load("verify-signed-prelogin-witness359.py")
     w = load("witness-hub-prelogin358.py")
     secret = Ed25519PrivateKey.generate()  # Ephemeral test fixture; never written.
@@ -32,7 +32,7 @@ def fixture():
     now = datetime.now(UTC).replace(microsecond=0)
 
     def fmt(value: datetime) -> str:
-        return value.isoformat().replace("+00:00", "Z")
+        return value.isoformat() if explicit_utc_offset else value.isoformat().replace("+00:00", "Z")
 
     nonce = "a" * 32
     earlier = now - timedelta(minutes=3)
@@ -50,7 +50,7 @@ def fixture():
         {
             "kind": "PROBE",
             "sequence": 1,
-            "utc": fmt(earlier + timedelta(minutes=1)),
+            "utc": fmt(earlier + timedelta(seconds=130 if inverted_probes else 60)),
             "ok": False,
             "status": "NETWORK_HOLD",
         },
@@ -193,3 +193,6 @@ def test_build410_real_probe_utc_offset_and_strict_timeline():
     )
     with pytest.raises(ValueError):
         verifier.utc_date("2026-12-04T12:00:00")
+    assert check(fixture(explicit_utc_offset=True))["signatureCryptographicallyVerified"]
+    with pytest.raises(ValueError, match="HOLD_WITNESS_PROBE_CHRONOLOGY"):
+        check(fixture(inverted_probes=True))
