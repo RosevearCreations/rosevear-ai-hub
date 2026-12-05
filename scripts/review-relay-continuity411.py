@@ -295,26 +295,41 @@ def assess_incidents412(rows, *, expected_commit, window_start, now):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rows", type=Path, required=True)
-    parser.add_argument("--phase", choices=("cutover", "rollback"), required=True)
-    parser.add_argument("--baseline-commit", required=True)
+    parser.add_argument("--phase", choices=("cutover", "rollback", "incident"), required=True)
+    parser.add_argument("--baseline-commit")
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--before-commit", help="Required for rollback review")
-    parser.add_argument("--boundary", required=True)
+    parser.add_argument("--boundary")
+    parser.add_argument("--window-start", help="Required UTC start for incident review")
     args = parser.parse_args()
+    if args.phase == "incident":
+        if not args.window_start:
+            parser.error("--window-start is required for incident review")
+    elif not args.baseline_commit or not args.boundary:
+        parser.error("--baseline-commit and --boundary are required for cutover/rollback")
     try:
         if args.rows.is_symlink() or args.rows.stat().st_size > 131072:
             raise ValueError("EXPORT_INVALID")
         rows = json.loads(args.rows.read_bytes())
-        report = review(
-            rows, phase=args.phase, baseline_commit=args.baseline_commit,
-            expected_commit=args.expected_commit, boundary=args.boundary,
-            before_commit=args.before_commit,
-            now=datetime.now(timezone.utc).isoformat(),
-        )
+        now = datetime.now(timezone.utc).isoformat()
+        if args.phase == "incident":
+            report = assess_incidents412(
+                rows, expected_commit=args.expected_commit,
+                window_start=args.window_start, now=now,
+            )
+        else:
+            report = review(
+                rows, phase=args.phase, baseline_commit=args.baseline_commit,
+                expected_commit=args.expected_commit, boundary=args.boundary,
+                before_commit=args.before_commit, now=now,
+            )
     except (OSError, ValueError, TypeError):
         print("HOLD_BUILD411_RECEIVER_EXPORT_INVALID")
         return 2
     print(json.dumps(report, sort_keys=True))
+    if args.phase == "incident":
+        # Even restored receipt cadence must not exit as field acceptance.
+        return 2
     return 0 if report["suppliedReceiverRowsConsistent"] else 2
 
 
