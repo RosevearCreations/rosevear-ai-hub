@@ -9,6 +9,7 @@ import argparse
 import importlib.util
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -21,6 +22,43 @@ def load_verifier():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def utc410(value: object) -> datetime:
+    if not isinstance(value, str) or not value.endswith(("Z", "+00:00")):
+        raise ValueError("HOLD_BOOT410_TIMESTAMP_MISSING_OR_INVALID")
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+def same_reboot410(local_report: dict, signed_report: dict) -> bool:
+    """Correlate a verified signed claim with unsigned local chronology only."""
+    try:
+        prior, baseline, boot, captured = (
+            utc410(local_report.get(name))
+            for name in (
+                "priorBootAtUtc410", "baselineCapturedAtUtc410",
+                "currentBootAtUtc410", "localCapturedAtUtc410",
+            )
+        )
+        failure, recovery, observed = (
+            utc410(signed_report.get(name))
+            for name in (
+                "witnessFailureAtUtc410", "witnessRecoveryAtUtc410",
+                "witnessObservedAtUtc410",
+            )
+        )
+        # Do not mistake sub-second boot clock jitter for a reboot. Evidence
+        # must span this baseline and a new boot, not an older same-source claim.
+        return (
+            prior <= baseline <= failure < recovery <= observed <= captured
+            and boot > prior + timedelta(seconds=2)
+            and baseline < boot <= recovery
+            and failure <= boot
+            and captured - baseline <= timedelta(hours=24)
+            and captured <= datetime.now(timezone.utc) + timedelta(seconds=2)
+        )
+    except (ValueError, TypeError, OverflowError):
+        return False
 
 
 def correlate(local_report: dict, signed_report: dict, expected_commit: str) -> dict:
@@ -55,13 +93,16 @@ def correlate(local_report: dict, signed_report: dict, expected_commit: str) -> 
             "witnessClaimsSigned",
         )
     )
+    timeline_ok = local_ok and signed_ok and same_reboot410(local_report, signed_report)
     return {
         "schema": "rosevear.hub.ql468.reconciled-boot359.v1",
         "originalHost": "DESKTOP-AE894KC",
         "expectedSourceCommit": expected_commit,
         "localWindowsBootContinuityObserved": local_ok,
         "trustedIndependentWitnessSignatureVerified": signed_ok,
-        "reconciledHostAndSource": local_ok and signed_ok,
+        "reconciledHostAndSource": timeline_ok,
+        "sameRebootChronologyCorrelated410": timeline_ok,
+        "chronologyHold410": None if timeline_ok else "HOLD_SAME_REBOOT_TIMELINE_UNPROVEN",
         "physicalLoginScreenCorroborationIndependentlyApproved": False,
         "authenticatedHomeAssistantMqttCameraContinuityVerified": False,
         "aiDataPlatformWorkerInstalledAndSignedAckVerified": False,
