@@ -22,7 +22,7 @@ def load(name: str):
     return module
 
 
-def fixture():
+def fixture(*, inverted_probes=False, explicit_utc_offset=False):
     v = load("verify-signed-prelogin-witness359.py")
     w = load("witness-hub-prelogin358.py")
     secret = Ed25519PrivateKey.generate()  # Ephemeral test fixture; never written.
@@ -32,7 +32,7 @@ def fixture():
     now = datetime.now(UTC).replace(microsecond=0)
 
     def fmt(value: datetime) -> str:
-        return value.isoformat().replace("+00:00", "Z")
+        return value.isoformat() if explicit_utc_offset else value.isoformat().replace("+00:00", "Z")
 
     nonce = "a" * 32
     earlier = now - timedelta(minutes=3)
@@ -50,7 +50,7 @@ def fixture():
         {
             "kind": "PROBE",
             "sequence": 1,
-            "utc": fmt(earlier + timedelta(minutes=1)),
+            "utc": fmt(earlier + timedelta(seconds=130 if inverted_probes else 60)),
             "ok": False,
             "status": "NETWORK_HOLD",
         },
@@ -142,3 +142,57 @@ def test_wrong_pin_commit_and_external_probe_are_rejected():
             commit,
             now=now,
         )
+
+
+def test_build410_signed_claim_must_correlate_to_new_boot():
+    data = fixture()
+    signed = check(data)
+    _, _, _, _, _, _, commit, now = data
+    reconcile = load("reconcile-original-host359.py")
+    local = {
+        "schema": "rosevear.hub.ql467-original-host-continuity358.v1",
+        "phase": "AfterReboot",
+        "sourceCommit": commit,
+        "priorBootAtUtc410": (now - timedelta(days=1)).isoformat(),
+        "baselineCapturedAtUtc410": (now - timedelta(minutes=4)).isoformat(),
+        "currentBootAtUtc410": (now - timedelta(seconds=90)).isoformat(),
+        "localCapturedAtUtc410": now.isoformat(),
+    }
+    for field in (
+        "originalHostVerified",
+        "taskIdentitiesVerified",
+        "taskStatesEnabled",
+        "originalVmHubOllamaTailscaleHealthy",
+        "baselineMatched",
+        "newWindowsBootObserved",
+        "tasksRanSuccessfullyAfterBoot",
+        "localContinuityObserved",
+    ):
+        local[field] = True
+    result = reconcile.correlate(local, signed, commit)
+    assert result["sameRebootChronologyCorrelated410"]
+    assert result["reconciledHostAndSource"]
+    assert not result["physicalUnattendedAndThreeMasterProductionGreen"]
+    for invalid in (
+        {"currentBootAtUtc410": (now - timedelta(seconds=30)).isoformat()},
+        {"currentBootAtUtc410": (now - timedelta(minutes=5)).isoformat()},
+        {"baselineCapturedAtUtc410": now.isoformat()},
+        {"localCapturedAtUtc410": (now - timedelta(minutes=2)).isoformat()},
+        {"currentBootAtUtc410": None},
+        {"currentBootAtUtc410": local["priorBootAtUtc410"]},
+    ):
+        rejected = reconcile.correlate({**local, **invalid}, signed, commit)
+        assert not rejected["reconciledHostAndSource"]
+        assert rejected["chronologyHold410"] == "HOLD_SAME_REBOOT_TIMELINE_UNPROVEN"
+
+
+def test_build410_real_probe_utc_offset_and_strict_timeline():
+    verifier = load("verify-signed-prelogin-witness359.py")
+    assert verifier.utc_date("2026-12-04T12:00:00+00:00") == verifier.utc_date(
+        "2026-12-04T12:00:00Z"
+    )
+    with pytest.raises(ValueError):
+        verifier.utc_date("2026-12-04T12:00:00")
+    assert check(fixture(explicit_utc_offset=True))["signatureCryptographicallyVerified"]
+    with pytest.raises(ValueError, match="HOLD_WITNESS_PROBE_CHRONOLOGY"):
+        check(fixture(inverted_probes=True))
