@@ -17,6 +17,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from uuid import UUID
 
 from rosevear_ai_hub.api.sysop_telemetry423 import _private_key, build_sysop_telemetry423
 from rosevear_ai_hub.master_shell349 import ORIGINAL_HOST
@@ -137,6 +138,32 @@ def preflight408(root: Path, *, windows_host: bool, machine_name: str) -> dict:
     return report
 
 
+def receipt_matches411(receipt: object, expected_commit: str) -> bool:
+    """Match the actual receiver response contract, not just its state string."""
+    if not isinstance(receipt, dict) or not re.fullmatch(r"[a-f0-9]{40}", expected_commit):
+        return False
+    if (
+        receipt.get("state") != "ACTIVE_V12_SIGNED"
+        or receipt.get("appId") != "rosevear-ai-hub"
+        or receipt.get("sourceCommit") != expected_commit
+        or receipt.get("authorizesAction") is not False
+    ):
+        return False
+    ids = []
+    for field in ("receiptId", "telemetryReceiptId"):
+        value = receipt.get(field)
+        if not isinstance(value, str):
+            return False
+        try:
+            parsed = UUID(value)
+        except ValueError:
+            return False
+        if str(parsed) != value or parsed.version != 4:
+            return False
+        ids.append(value)
+    return ids[0] != ids[1]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check-only", action="store_true")
@@ -164,17 +191,23 @@ def main() -> int:
         challenge=challenge,
     )
     receipt = request_json(INTAKE, method="POST", body=envelope)
+    source_commit = envelope["payload"]["sourceCommit"]
+    if not receipt_matches411(receipt, source_commit):
+        print("HOLD_BUILD411_RECEIVER_RESPONSE_NOT_MATCHED")
+        return 3
     print(
         json.dumps(
             {
                 "state": receipt.get("state"),
                 "receiptId": receipt.get("receiptId"),
-                "sourceCommit": envelope["payload"]["sourceCommit"],
+                "sourceCommit": source_commit,
+                "telemetryReceiptId": receipt["telemetryReceiptId"],
+                "independentReceiverReadbackVerified": False,
             },
             separators=(",", ":"),
         )
     )
-    return 0 if receipt.get("state") == "ACTIVE_V12_SIGNED" else 3
+    return 0
 
 
 if __name__ == "__main__":
