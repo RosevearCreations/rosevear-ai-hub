@@ -32,7 +32,9 @@ def fixture(*, inverted_probes=False, explicit_utc_offset=False):
     now = datetime.now(UTC).replace(microsecond=0)
 
     def fmt(value: datetime) -> str:
-        return value.isoformat() if explicit_utc_offset else value.isoformat().replace("+00:00", "Z")
+        if explicit_utc_offset:
+            return value.isoformat()
+        return value.isoformat().replace("+00:00", "Z")
 
     nonce = "a" * 32
     earlier = now - timedelta(minutes=3)
