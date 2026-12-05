@@ -24,6 +24,8 @@ $report=[ordered]@{
     enrollmentAuthorized=$false
     independentPreLoginWitnessVerified=$false
     relayExecuted=$false
+    cutoverReadiness410=$null
+    cutoverAuthorized410=$false
 }
 try {
     if (-not [IO.Path]::IsPathRooted($RelayRoot) -or -not [IO.Path]::IsPathRooted($PythonPath)) {
@@ -54,6 +56,25 @@ try {
     }
     $inputs=@{ExpectedPython=$python;ExpectedWorker=$worker;ExpectedRoot=$root;ExpectedUserId=$owner;WorkerReferenceCount=$references.Count}
     $report.existingConfiguration=Test-HubRelayEnrollment409 -Task $selected[0] @inputs
+    # A local task result is only a scheduling observation, never receiver evidence.
+    $idle410=([string]$selected[0].State -eq 'Ready')
+    $recentSuccess410=$false
+    try {
+        $info410=Get-ScheduledTaskInfo -TaskName $selected[0].TaskName -TaskPath '\' -ErrorAction Stop
+        $age410=([datetime]::UtcNow - $info410.LastRunTime.ToUniversalTime()).TotalSeconds
+        $recentSuccess410=($info410.LastTaskResult -eq 0 -and $age410 -ge 0 -and $age410 -le 300)
+    } catch { $recentSuccess410=$false }
+    $report.cutoverReadiness410=[ordered]@{
+        existingTaskReady=$idle410
+        recentSuccessfulLocalTaskRun=$recentSuccess410
+        localSchedulingReviewPass=($idle410 -and $recentSuccess410 -and
+            $report.existingConfiguration.checks.actionExact -and
+            $report.existingConfiguration.checks.principalSameSid)
+        independentReceiverReceiptVerified=$false
+        signerAndEnrolledCheckoutIndependentlyVerified=$false
+        rollbackAndSafeWindowVerified=$false
+        state='HOLD_INDEPENDENT_CUTOVER_EVIDENCE_REQUIRED'
+    }
     if (-not $report.existingConfiguration.checks.actionExact -or
         -not $report.existingConfiguration.checks.principalSameSid) {
         throw 'EXISTING_ACTION_OR_ACCOUNT_REQUIRES_REVIEW'
