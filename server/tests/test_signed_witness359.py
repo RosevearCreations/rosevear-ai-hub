@@ -142,3 +142,54 @@ def test_wrong_pin_commit_and_external_probe_are_rejected():
             commit,
             now=now,
         )
+
+
+def test_build410_signed_claim_must_correlate_to_new_boot():
+    data = fixture()
+    signed = check(data)
+    _, _, _, _, _, _, commit, now = data
+    reconcile = load("reconcile-original-host359.py")
+    local = {
+        "schema": "rosevear.hub.ql467-original-host-continuity358.v1",
+        "phase": "AfterReboot",
+        "sourceCommit": commit,
+        "priorBootAtUtc410": (now - timedelta(days=1)).isoformat(),
+        "baselineCapturedAtUtc410": (now - timedelta(minutes=4)).isoformat(),
+        "currentBootAtUtc410": (now - timedelta(seconds=90)).isoformat(),
+        "localCapturedAtUtc410": now.isoformat(),
+    }
+    for field in (
+        "originalHostVerified",
+        "taskIdentitiesVerified",
+        "taskStatesEnabled",
+        "originalVmHubOllamaTailscaleHealthy",
+        "baselineMatched",
+        "newWindowsBootObserved",
+        "tasksRanSuccessfullyAfterBoot",
+        "localContinuityObserved",
+    ):
+        local[field] = True
+    result = reconcile.correlate(local, signed, commit)
+    assert result["sameRebootChronologyCorrelated410"]
+    assert result["reconciledHostAndSource"]
+    assert not result["physicalUnattendedAndThreeMasterProductionGreen"]
+    for invalid in (
+        {"currentBootAtUtc410": (now - timedelta(seconds=30)).isoformat()},
+        {"currentBootAtUtc410": (now - timedelta(minutes=5)).isoformat()},
+        {"baselineCapturedAtUtc410": now.isoformat()},
+        {"localCapturedAtUtc410": (now - timedelta(minutes=2)).isoformat()},
+        {"currentBootAtUtc410": None},
+        {"currentBootAtUtc410": local["priorBootAtUtc410"]},
+    ):
+        rejected = reconcile.correlate({**local, **invalid}, signed, commit)
+        assert not rejected["reconciledHostAndSource"]
+        assert rejected["chronologyHold410"] == "HOLD_SAME_REBOOT_TIMELINE_UNPROVEN"
+
+
+def test_build410_real_probe_utc_offset_and_strict_timeline():
+    verifier = load("verify-signed-prelogin-witness359.py")
+    assert verifier.utc_date("2026-12-04T12:00:00+00:00") == verifier.utc_date(
+        "2026-12-04T12:00:00Z"
+    )
+    with pytest.raises(ValueError):
+        verifier.utc_date("2026-12-04T12:00:00")
