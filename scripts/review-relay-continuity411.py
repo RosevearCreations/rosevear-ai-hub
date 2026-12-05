@@ -40,8 +40,13 @@ def uuid4(value):
         return False
 
 
-def review(rows, *, phase, baseline_commit, expected_commit, boundary, now):
+def review(rows, *, phase, baseline_commit, expected_commit, boundary, now,
+           before_commit=None):
     holds = set()
+    # A rollback must return to the retained baseline; its pre-change source may
+    # differ from the baseline, or be the same source with different task settings.
+    if phase == "cutover" and before_commit is None:
+        before_commit = baseline_commit
     result = {
         "schema": "rosevear.hub.receiver-continuity411.v1",
         "phase": phase,
@@ -60,8 +65,9 @@ def review(rows, *, phase, baseline_commit, expected_commit, boundary, now):
     if (
         phase not in ("cutover", "rollback")
         or not all(isinstance(c, str) and re.fullmatch(r"[a-f0-9]{40}", c)
-                   for c in (baseline_commit, expected_commit))
+                   for c in (baseline_commit, expected_commit, before_commit))
         or (phase == "rollback" and expected_commit != baseline_commit)
+        or (phase == "cutover" and before_commit != baseline_commit)
         or not isinstance(rows, list)
         or not 1 <= len(rows) <= 64
     ):
@@ -74,7 +80,7 @@ def review(rows, *, phase, baseline_commit, expected_commit, boundary, now):
     except (ValueError, TypeError, OverflowError):
         result["holds"] = ["REVIEW_WINDOW_INVALID"]
         return result
-    seen = {field: set() for field in IDS}
+    seen = set()
     before, after, boots = [], [], []
     for row in rows:
         try:
@@ -95,9 +101,9 @@ def review(rows, *, phase, baseline_commit, expected_commit, boundary, now):
                 raise ValueError("ADMISSION_OR_JOIN_NOT_VERIFIED")
             for field in IDS:
                 identifier = row[field]
-                if not uuid4(identifier) or identifier in seen[field]:
+                if not uuid4(identifier) or identifier in seen:
                     raise ValueError("INVALID_OR_REPEATED_RECEIPT_ID")
-                seen[field].add(identifier)
+                seen.add(identifier)
             if len({row[field] for field in IDS}) != len(IDS):
                 raise ValueError("RECEIPT_IDENTITIES_NOT_DISTINCT")
             # Never compare rounded floating point boot times or accept booleans.
@@ -108,7 +114,7 @@ def review(rows, *, phase, baseline_commit, expected_commit, boundary, now):
             if not 0 < boot <= int(recorded.timestamp() * 1000):
                 raise ValueError("BOOT_EPOCH_INVALID")
             is_before = received < boundary
-            expected = baseline_commit if is_before else expected_commit
+            expected = before_commit if is_before else expected_commit
             if row.get("source_commit") != expected:
                 raise ValueError("SOURCE_REVISION_MISMATCH")
             # A before/after pair that straddles receiver admission is ambiguous.
@@ -147,6 +153,7 @@ def main():
     parser.add_argument("--phase", choices=("cutover", "rollback"), required=True)
     parser.add_argument("--baseline-commit", required=True)
     parser.add_argument("--expected-commit", required=True)
+    parser.add_argument("--before-commit", help="Required for rollback review")
     parser.add_argument("--boundary", required=True)
     args = parser.parse_args()
     try:
@@ -156,6 +163,7 @@ def main():
         report = review(
             rows, phase=args.phase, baseline_commit=args.baseline_commit,
             expected_commit=args.expected_commit, boundary=args.boundary,
+            before_commit=args.before_commit,
             now=datetime.now(timezone.utc).isoformat(),
         )
     except (OSError, ValueError, TypeError):
