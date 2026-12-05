@@ -62,6 +62,8 @@ $baselineMatched=$false
 $newWindowsBootObserved=$false
 $taskHistoryObserved=$false
 $localContinuityObserved=$false
+$baselineCapturedAtUtc410=$null
+$priorBootAtUtc410=$null
 
 if ($Mode -eq 'CaptureBaseline') {
     if (-not $preflightReady) {
@@ -123,6 +125,10 @@ if ($Mode -eq 'AfterReboot') {
                     ).ToUniversalTime()
                     $baselineMatched=($captured -ge $oldBoot -and
                         $captured -le $utcNow.AddMinutes(1))
+                    if ($baselineMatched) {
+                        $baselineCapturedAtUtc410=$captured.ToString('o')
+                        $priorBootAtUtc410=$oldBoot.ToString('o')
+                    }
                     $newWindowsBootObserved=($baselineMatched -and
                         $bootUtc -gt $oldBoot -and $bootUtc -gt $captured)
                     if (-not $newWindowsBootObserved) {
@@ -157,6 +163,10 @@ $report=[ordered]@{
     baselinePresent=[bool]$baselineFound
     baselineCaptured=[bool]$baselineWritten
     baselineMatched=[bool]$baselineMatched
+    baselineCapturedAtUtc410=$baselineCapturedAtUtc410
+    priorBootAtUtc410=$priorBootAtUtc410
+    currentBootAtUtc410=$bootUtc.ToString('o')
+    localCapturedAtUtc410=$utcNow.ToString('o')
     newWindowsBootObserved=[bool]$newWindowsBootObserved
     tasksRanSuccessfullyAfterBoot=[bool]$taskHistoryObserved
     localContinuityObserved=[bool]$localContinuityObserved
