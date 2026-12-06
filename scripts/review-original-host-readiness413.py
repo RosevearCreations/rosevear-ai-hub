@@ -76,6 +76,12 @@ def reconcile(local, rows, *, window_start, relay_commit, runtime_commit, relay_
             tasks.get(key) != "enabled" for key in ("boot", "recovery")
         ):
             holds.add("LOCAL_UNATTENDED_TASKS_NOT_ENABLED")
+        elif local["phase"] == "after" and any(
+            tasks.get(key) is not True for key in (
+                "boot_last_run_after_os_boot", "recovery_last_run_after_os_boot",
+            )
+        ):
+            holds.add("LOCAL_POST_BOOT_TASK_HISTORY_UNCONFIRMED")
     except (ValueError, TypeError, KeyError, OverflowError):
         boot = captured = None
         holds.add("LOCAL_REPORT_MISSING_STALE_OR_INVALID")
