@@ -215,12 +215,12 @@ def test_build412_new_boot_is_candidate_not_unattended_recovery():
     assert incidents412(jitter)["state"] == "SUPPLIED_RECEIPT_CADENCE_CURRENT"
 
 
-def readiness413_fixture(*, stale_guest=False, wrong_guest_boot=False):
+def readiness413_fixture(*, stale_guest=False, wrong_guest_boot=False, boot_at=None):
     reviewer = load_script("review-original-host-readiness413.py")
     field = load_script("assess-supervised-acceptance360.py")
     now = BOUNDARY + timedelta(minutes=20)
     observed = now - timedelta(minutes=6 if stale_guest else 1)
-    boot = datetime.fromtimestamp(BOOT / 1000, tz=UTC)
+    boot = boot_at or datetime.fromtimestamp(BOOT / 1000, tz=UTC)
     local = {
         "schema": "rosevear.hub.boot-sequence381.report.v1",
         "source": "UNSIGNED_LOCAL_WINDOWS_READ_ONLY",
@@ -273,7 +273,8 @@ def readiness413_fixture(*, stale_guest=False, wrong_guest_boot=False):
         "guest_public": public.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo),
         "now": now,
     }
-    return reviewer, local, [row(n, BASELINE) for n in range(0, 21, 2)], kwargs
+    rows = [row(n, BASELINE, boot=int(boot.timestamp() * 1000)) for n in range(0, 21, 2)]
+    return reviewer, local, rows, kwargs
 
 
 def test_build413_reconciles_separate_relay_and_runtime_without_field_certification():
@@ -313,3 +314,154 @@ def test_build413_invalid_receipts_services_or_shared_pins_fail_closed():
     local["checks"]["go2rtc"] = "healthy"
     rows[-1]["challenge_verified"] = False
     assert not reviewer.reconcile(local, rows, **kwargs)["receiverAndLocalBootCorrelated"]
+
+
+def handoff414_fixture():
+    boot = BOUNDARY - timedelta(minutes=2)
+    _, local, rows, options = readiness413_fixture(boot_at=boot)
+    verifier = load_script("verify-signed-prelogin-witness359.py")
+    probe = load_script("witness-hub-prelogin358.py")
+    now = options["now"]
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key()
+    pin = hashlib.sha256(public.public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
+    endpoint = "d" * 64
+    nonce = "e" * 32
+    recovery = boot + timedelta(minutes=1)
+
+    def fmt(value):
+        return value.isoformat().replace("+00:00", "Z")
+
+    prior = probe.ZERO
+    events = []
+    for event in (
+        {
+            "kind": "START",
+            "schema": probe.SCHEMA,
+            "nonce": nonce,
+            "endpointSha256": endpoint,
+            "utc": fmt(boot - timedelta(minutes=2)),
+            "signaturePresent": False,
+        },
+        {
+            "kind": "PROBE",
+            "sequence": 1,
+            "utc": fmt(boot - timedelta(seconds=30)),
+            "ok": False,
+            "status": "NETWORK_HOLD",
+        },
+        {
+            "kind": "PROBE",
+            "sequence": 2,
+            "utc": fmt(recovery),
+            "ok": True,
+            "status": "HTTP_200",
+        },
+    ):
+        chained = probe.chain_record(event, prior)
+        prior = chained["sha256"]
+        events.append(json.dumps(chained))
+    probe_bytes = ("\n".join(events) + "\n").encode()
+    claim = {
+        "schema": verifier.SCHEMA,
+        "host": verifier.HOST,
+        "sourceCommit": CANDIDATE,
+        "witnessSha256": hashlib.sha256(probe_bytes).hexdigest(),
+        "witnessNonce": nonce,
+        "observedAt": fmt(recovery),
+        "issuedAt": fmt(now),
+        "witnessKeyFingerprint": pin,
+        "observedAfterWindowsRestart": True,
+        "observedWindowsLoginScreen": True,
+        "noOwnerDesktopLogin": True,
+        "httpsRecoveredWhileScreenLocked": True,
+    }
+    after = {
+        "schema": "rosevear.hub.ql467-original-host-continuity358.v1",
+        "source": "UNSIGNED_LOCAL_ONLY",
+        "phase": "AfterReboot",
+        "sourceCommit": CANDIDATE,
+        "priorBootAtUtc410": fmt(boot - timedelta(days=1)),
+        "baselineCapturedAtUtc410": fmt(boot - timedelta(minutes=3)),
+        "currentBootAtUtc410": fmt(boot),
+        "localCapturedAtUtc410": fmt(now),
+        "changesMade": False,
+    }
+    after.update(
+        dict.fromkeys(
+            (
+                "originalHostVerified",
+                "taskIdentitiesVerified",
+                "taskStatesEnabled",
+                "originalVmHubOllamaTailscaleHealthy",
+                "baselineMatched",
+                "newWindowsBootObserved",
+                "tasksRanSuccessfullyAfterBoot",
+                "localContinuityObserved",
+            ),
+            True,
+        )
+    )
+    files = {
+        "local-boot.json": json.dumps(local).encode(),
+        "local-after-reboot.json": json.dumps(after).encode(),
+        "receiver-export.json": json.dumps(rows).encode(),
+        "guest.json": options["guest_receipt"],
+        "guest.sig.b64": options["guest_signature"],
+        "guest.evidence": options["guest_evidence"],
+        "guest.pub.pem": options["guest_public"],
+        "prelogin-receipt.json": json.dumps(claim).encode(),
+        "prelogin.sig.b64": base64.b64encode(key.sign(verifier.canonical_json(claim))),
+        "prelogin-probes.jsonl": probe_bytes,
+        "prelogin.pub.pem": public.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo),
+    }
+    kwargs = {
+        k: options[k]
+        for k in ("relay_commit", "runtime_commit", "window_start", "relay_pin", "guest_pin", "now")
+    }
+    kwargs.update(prelogin_pin=pin, endpoint_digest=endpoint)
+    return load_script("review-field-handoff414.py"), files, kwargs
+
+
+def test_build414_digest_binds_exact_reviewed_bytes_without_claiming_delivery():
+    reviewer, files, kwargs = handoff414_fixture()
+    report = reviewer.review(files, **kwargs)
+    assert report["state"] == "CORRELATED_EVIDENCE_READY_FOR_RECEIVER_REVIEW_FIELD_HOLD"
+    manifest = report["handoffManifest"]
+    field = load_script("assess-supervised-acceptance360.py")
+    assert report["handoffDigest"] == hashlib.sha256(field.canonical(manifest)).hexdigest()
+    assert manifest["fileSha256"] == {
+        name: hashlib.sha256(data).hexdigest() for name, data in files.items()
+    }
+    for name in (
+        "receiverHandoffDelivered",
+        "receiverAcknowledgementVerified",
+        "receiverExportProvenanceVerified",
+        "installedRuntimeIndependentlyVerified",
+        "physicalPreLoginWitnessVerified",
+        "originalHostRecoveryAccepted",
+        "automaticRecoveryAuthorized",
+        "changesMade",
+    ):
+        assert report[name] is False
+    revised = {**files, "local-boot.json": files["local-boot.json"] + b" "}
+    assert reviewer.review(revised, **kwargs)["handoffDigest"] != report["handoffDigest"]
+
+
+def test_build414_rejects_wrong_endpoint_shared_pin_tampering_and_other_boot():
+    reviewer, files, kwargs = handoff414_fixture()
+    for changed in (
+        {**kwargs, "endpoint_digest": "0" * 64},
+        {**kwargs, "prelogin_pin": kwargs["guest_pin"]},
+    ):
+        assert reviewer.review(files, **changed)["handoffDigest"] is None
+    changed = {**files, "prelogin.sig.b64": base64.b64encode(b"0" * 64)}
+    assert reviewer.review(changed, **kwargs)["handoffDigest"] is None
+    after = json.loads(files["local-after-reboot.json"])
+    after["currentBootAtUtc410"] = (
+        datetime.fromisoformat(after["currentBootAtUtc410"]) + timedelta(seconds=5)
+    ).isoformat()
+    changed = {**files, "local-after-reboot.json": json.dumps(after).encode()}
+    assert reviewer.review(changed, **kwargs)["handoffDigest"] is None
+    missing = {name: data for name, data in files.items() if name != "receiver-export.json"}
+    assert reviewer.review(missing, **kwargs)["handoffDigest"] is None
