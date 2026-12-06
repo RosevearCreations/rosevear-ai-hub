@@ -1,11 +1,16 @@
 """Synthetic receiver rows never stand for actual receiver-side provenance."""
 
+import base64
+import hashlib
 import importlib.util
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 ROOT = Path(__file__).resolve().parents[2] / "scripts"
 BASELINE = "a" * 40
@@ -208,3 +213,103 @@ def test_build412_new_boot_is_candidate_not_unattended_recovery():
     jitter = [row(n, BASELINE, boot=BOOT + n * 100) for n in range(0, 21, 2)]
     assert not incidents412(jitter)["newBootCandidateObserved"]
     assert incidents412(jitter)["state"] == "SUPPLIED_RECEIPT_CADENCE_CURRENT"
+
+
+def readiness413_fixture(*, stale_guest=False, wrong_guest_boot=False):
+    reviewer = load_script("review-original-host-readiness413.py")
+    field = load_script("assess-supervised-acceptance360.py")
+    now = BOUNDARY + timedelta(minutes=20)
+    observed = now - timedelta(minutes=6 if stale_guest else 1)
+    boot = datetime.fromtimestamp(BOOT / 1000, tz=UTC)
+    local = {
+        "schema": "rosevear.hub.boot-sequence381.report.v1",
+        "source": "UNSIGNED_LOCAL_WINDOWS_READ_ONLY",
+        "phase": "after",
+        "original_host_name_matched": True,
+        "operations_performed": False,
+        "captured_at_utc": now.isoformat(),
+        "os_boot_at_utc": boot.isoformat(),
+        "checks": {key: "healthy" for key in reviewer.LOCAL_CHECKS},
+        "tasks": {
+            "boot": "enabled",
+            "recovery": "enabled",
+            "boot_last_run_after_os_boot": True,
+            "recovery_last_run_after_os_boot": True,
+        },
+    }
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key()
+    pin = hashlib.sha256(public.public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
+    evidence = json.dumps(
+        {
+            "schema": "rosevear.hub.guest-readiness413.v1",
+            "host": field.HOST,
+            "bootAtUtc": (boot + timedelta(hours=int(wrong_guest_boot))).isoformat(),
+            "runtimeCommit": CANDIDATE,
+            "observedAtUtc": observed.isoformat(),
+        }
+    ).encode()
+    payload = {
+        "schema": field.SCHEMA,
+        "scope": "guest",
+        "host": field.HOST,
+        "sourceCommit": CANDIDATE,
+        "observedAt": observed.isoformat().replace("+00:00", "Z"),
+        "issuedAt": now.isoformat().replace("+00:00", "Z"),
+        "nonce": "f" * 32,
+        "evidenceSha256": hashlib.sha256(evidence).hexdigest(),
+        "signerKeyFingerprint": pin,
+        "checks": dict.fromkeys(field.CHECKS["guest"], True),
+    }
+    kwargs = {
+        "window_start": BOUNDARY.isoformat(),
+        "relay_commit": BASELINE,
+        "runtime_commit": CANDIDATE,
+        "relay_pin": "a" * 64,
+        "guest_pin": pin,
+        "guest_receipt": json.dumps(payload).encode(),
+        "guest_signature": base64.b64encode(key.sign(field.canonical(payload))),
+        "guest_evidence": evidence,
+        "guest_public": public.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo),
+        "now": now,
+    }
+    return reviewer, local, [row(n, BASELINE) for n in range(0, 21, 2)], kwargs
+
+
+def test_build413_reconciles_separate_relay_and_runtime_without_field_certification():
+    reviewer, local, rows, kwargs = readiness413_fixture()
+    result = reviewer.reconcile(local, rows, **kwargs)
+    assert result["signedReadinessClaimsReconciled"]
+    assert result["state"] == "READINESS_CLAIMS_CORRELATED_FIELD_HOLD"
+    for field in (
+        "receiverExportProvenanceVerified",
+        "installedRuntimeIndependentlyVerified",
+        "physicalPreLoginWitnessVerified",
+        "serviceReadinessCertified",
+        "originalHostRecoveryAccepted",
+        "automaticRecoveryAuthorized",
+        "changesMade",
+    ):
+        assert result[field] is False
+
+
+@pytest.mark.parametrize("option", ["stale_guest", "wrong_guest_boot"])
+def test_build413_signed_guest_claim_must_be_current_and_same_boot(option):
+    reviewer, local, rows, kwargs = readiness413_fixture(**{option: True})
+    result = reviewer.reconcile(local, rows, **kwargs)
+    assert result["independentGuestClaimSignatureVerified"]
+    assert not result["guestClaimSameBootAndFresh"]
+    assert not result["signedReadinessClaimsReconciled"]
+
+
+def test_build413_invalid_receipts_services_or_shared_pins_fail_closed():
+    reviewer, local, rows, kwargs = readiness413_fixture()
+    shared = {**kwargs, "relay_pin": kwargs["guest_pin"]}
+    assert not reviewer.reconcile(local, rows, **shared)["signedReadinessClaimsReconciled"]
+    forged = {**kwargs, "guest_signature": base64.b64encode(b"0" * 64)}
+    assert not reviewer.reconcile(local, rows, **forged)["signedReadinessClaimsReconciled"]
+    local["checks"]["go2rtc"] = "unavailable"
+    assert not reviewer.reconcile(local, rows, **kwargs)["signedReadinessClaimsReconciled"]
+    local["checks"]["go2rtc"] = "healthy"
+    rows[-1]["challenge_verified"] = False
+    assert not reviewer.reconcile(local, rows, **kwargs)["receiverAndLocalBootCorrelated"]
