@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -256,8 +257,6 @@ def test_database_stage_cannot_self_certify_ack(monkeypatch, tmp_path: Path):
         manifest_sha=MANIFEST_SHA,
         now_ms=NOW,
     )
-    import sqlite3
-
     with sqlite3.connect(journal.path) as db:
         db.execute(
             """UPDATE master_delivery352 SET stage='OPERATOR_ACKED',
@@ -478,3 +477,73 @@ def test_owner_only_get_and_no_network_or_device_control():
     assert off_host["masterTransport"]["operatorAcked"] == 0
     assert off_host["receiverActivationAuthorized"] is False
     assert off_host["webMutationAvailable"] is False
+
+
+def test_build415_exact_signed_ack_readback_never_claims_field_custody(monkeypatch, tmp_path):
+    monkeypatch.setattr(transport, "_on_original_host352", lambda: True)
+    keys = _keys()
+    registry = _registry(keys)
+    journal = MasterDeliveryLedger352(tmp_path / "outbox.sqlite")
+    digest = "b" * 64
+    args = {
+        "evidence_sha": digest,
+        "manifest_sha": MANIFEST_SHA,
+        "registry": registry,
+        "now_ms": NOW + 120_000,
+    }
+    assert journal.review_handoff415(**args)["state"] == "HOLD"
+    assert not journal.path.exists()
+    assert journal.initialize()
+    event = signed_event352(
+        private_key=keys["rosevear-ai-hub"],
+        key_id="key-rosevear-ai-hub-0001",
+        audience="ai-data-platform",
+        event_type="master.health",
+        source_evidence_sha=digest,
+        severity="INFO",
+        manifest_sha=MANIFEST_SHA,
+        now_ms=NOW,
+        nonce="N" * 32,
+    )
+    assert event is not None
+    assert journal.queue(signed=event, registry=registry, manifest_sha=MANIFEST_SHA, now_ms=NOW)
+    assert journal.review_handoff415(**args)["state"] == "HOLD"
+    ack = _ack(keys, event)
+    ack["payload"]["issuer"] = "ai-data-platform"
+    ack["payload"]["keyId"] = "key-ai-data-platform-0001"
+    ack["signature"] = keys["ai-data-platform"].sign(_canonical(ack["payload"])).hex()
+    msg = event["payload"]["messageId"]
+    assert journal.mark_ack(
+        message_id=msg,
+        signed_ack=ack,
+        registry=registry,
+        manifest_sha=MANIFEST_SHA,
+        now_ms=NOW + 1001,
+    )
+    result = journal.review_handoff415(**args)
+    assert result["state"] == "SIGNED_SOURCE_ACK_READBACK_FIELD_CUSTODY_HOLD"
+    assert result["historicalSourceAckReadbackMatched"]
+    for field in (
+        "receiverFieldEvidenceContractVerified",
+        "independentReceiverCustodyVerified",
+        "operationalFieldAcknowledgementVerified",
+        "originalHostRecoveryAccepted",
+        "automaticRecoveryAuthorized",
+        "changesMade",
+    ):
+        assert result[field] is False
+    assert not journal.review_handoff415(**{**args, "evidence_sha": "c" * 64})[
+        "historicalSourceAckReadbackMatched"
+    ]
+    # A stage or stored signature alone is insufficient. A future-dated commit,
+    # expired-at-commit ACK, or mismatched digest must remain HOLD.
+    with sqlite3.connect(journal.path) as db:
+        db.execute("UPDATE master_delivery352 SET updated_ms=?", (NOW + 40_000,))
+    assert journal.review_handoff415(**args)["state"] == "HOLD"
+    with sqlite3.connect(journal.path) as db:
+        db.execute("UPDATE master_delivery352 SET updated_ms=?", (NOW + 1001,))
+        db.execute(
+            "UPDATE master_delivery352 SET delivery_ack_sha=?",
+            (json.dumps({**ack, "signature": "0" * 128}),),
+        )
+    assert not journal.review_handoff415(**args)["receiverAckSignatureVerified"]

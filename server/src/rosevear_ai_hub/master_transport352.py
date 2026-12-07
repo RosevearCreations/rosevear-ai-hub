@@ -454,6 +454,131 @@ class MasterDeliveryLedger352:
         except (ValueError, KeyError, TypeError, sqlite3.Error, OSError):
             return False
 
+    def review_handoff415(
+        self,
+        *,
+        evidence_sha: str,
+        manifest_sha: str,
+        registry: Registry347,
+        now_ms: int,
+    ) -> dict[str, Any]:
+        """Read an exact committed source receipt, not receiver-side custody.
+
+        The expected digest and manifest must come from separately reviewed
+        evidence and owner-approved configuration. No queue or network call.
+        """
+        report = {
+            "schema": "rosevear.hub.field-custody-review415.v1",
+            "state": "HOLD",
+            "sourceLedgerRecordMatched": False,
+            "sourceEventSignatureVerified": False,
+            "receiverAckSignatureVerified": False,
+            "historicalSourceAckReadbackMatched": False,
+            "receiverFieldEvidenceContractVerified": False,
+            "independentReceiverCustodyVerified": False,
+            "operationalFieldAcknowledgementVerified": False,
+            "originalHostRecoveryAccepted": False,
+            "automaticRecoveryAuthorized": False,
+            "changesMade": False,
+        }
+
+        def hold(reason: str) -> dict[str, Any]:
+            return {**report, "reason": reason}
+
+        if not (
+            _sha(evidence_sha)
+            and _sha(manifest_sha)
+            and isinstance(registry, Registry347)
+            and type(now_ms) is int
+            and now_ms > 0
+            and self.path.is_file()
+            and not self.path.is_symlink()
+        ):
+            return hold("REVIEW_INPUT_OR_SOURCE_LEDGER_UNAVAILABLE")
+        audience = "ai-data-platform"
+        event_type = "master.health"
+        message_id = _digest([manifest_sha, audience, event_type, evidence_sha])
+        try:
+            # Read-only URI; never initialize, create or migrate an outbox.
+            uri = self.path.resolve().as_uri() + "?mode=ro"
+            with sqlite3.connect(uri, uri=True, timeout=3) as db:
+                db.execute("PRAGMA query_only=ON")
+                rows = db.execute(
+                    """SELECT manifest_sha,audience,event_type,signed_event,
+                    created_ms,stage,delivery_ack_sha,operator_ack_sha,updated_ms
+                    FROM master_delivery352 WHERE message_id=? LIMIT 2""",
+                    (message_id,),
+                ).fetchall()
+            if len(rows) != 1:
+                return hold("EXACT_SOURCE_RECORD_NOT_FOUND")
+            manifest, target, kind, raw, created, stage, ack_raw, operator, updated = rows[0]
+            if not (
+                manifest == manifest_sha
+                and target == audience
+                and kind == event_type
+                and stage == "TRANSPORT_ACKED"
+                and operator is None
+                and type(created) is int
+                and type(updated) is int
+                and 0 < created <= updated <= now_ms
+                and isinstance(raw, str)
+                and len(raw) <= 8192
+                and isinstance(ack_raw, str)
+                and len(ack_raw) <= 8192
+            ):
+                return hold("SOURCE_RECORD_NOT_ACKED_OR_INVALID")
+            report["sourceLedgerRecordMatched"] = True
+            event = json.loads(raw)
+            # Require enrolled keys at current time too; the historical event
+            # cannot substitute an expired or revoked identity.
+            proof = verify_event352(
+                event,
+                registry=registry,
+                manifest_sha=manifest_sha,
+                now_ms=now_ms,
+                allow_expired=True,
+            )
+            if not proof["verified"]:
+                return hold("SOURCE_EVENT_SIGNATURE_OR_TRUST_INVALID")
+            p = proof["payload"]
+            if not (
+                p["messageId"] == message_id
+                and p["audience"] == audience
+                and p["eventType"] == event_type
+                and p["sourceEvidenceDigest"] == evidence_sha
+                and p["issuedAtMs"] <= created < p["expiresAtMs"]
+            ):
+                return hold("SOURCE_EVENT_SCOPE_OR_CHRONOLOGY_MISMATCH")
+            report["sourceEventSignatureVerified"] = True
+            ack = json.loads(ack_raw)
+            ack_payload = ack["payload"]
+            issued = ack_payload["issuedAtMs"]
+            if not (
+                type(issued) is int
+                and created <= issued <= updated < p["expiresAtMs"]
+                and registry.resolve(audience, ack_payload["keyId"], at_ms=now_ms) is not None
+            ):
+                return hold("ACK_COMMIT_CHRONOLOGY_OR_CURRENT_TRUST_INVALID")
+            # Verify at the recorded commit instant, not an invented earlier
+            # timestamp or the current time after a legitimate ACK expired.
+            verified = verify_ack352(
+                ack,
+                expected_event=p,
+                registry=registry,
+                now_ms=updated,
+            )
+            if not verified["verified"]:
+                return hold("RECEIVER_ACK_SIGNATURE_OR_SCOPE_INVALID")
+            report["receiverAckSignatureVerified"] = True
+            report["historicalSourceAckReadbackMatched"] = True
+            return {
+                **report,
+                "state": "SIGNED_SOURCE_ACK_READBACK_FIELD_CUSTODY_HOLD",
+                "reason": "INDEPENDENT_RECEIVER_FIELD_CONTRACT_AND_CUSTODY_REQUIRED",
+            }
+        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
+            return hold("SOURCE_LEDGER_OR_SIGNED_RECORD_INVALID")
+
     def status(
         self,
         *,
