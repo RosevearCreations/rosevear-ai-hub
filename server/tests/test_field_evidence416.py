@@ -224,9 +224,9 @@ def test_build417_rejects_unprovisioned_conflicting_expired_and_wrong_key(tmp_pa
     missing = FieldAdmission417(tmp_path / "missing.sqlite")
     assert not missing.admit(offer, **args)["referenceReceiptCommitted"]
     assert not missing.path.exists()
-    assert not ledger.admit(
-        offer, **{**args, "receiver_key": Ed25519PrivateKey.generate()}
-    )["referenceReceiptCommitted"]
+    assert not ledger.admit(offer, **{**args, "receiver_key": Ed25519PrivateKey.generate()})[
+        "referenceReceiptCommitted"
+    ]
     assert not ledger.admit(
         offer, **{**args, "channel": Channel347(False, contract.SOURCE, contract.RECEIVER)}
     )["referenceReceiptCommitted"]
@@ -239,9 +239,7 @@ def test_build417_rejects_unprovisioned_conflicting_expired_and_wrong_key(tmp_pa
     assert not ledger.admit(other_offer, **{**args, "challenge": other})[
         "referenceReceiptCommitted"
     ]
-    assert not ledger.admit(offer, **{**args, "now_ms": NOW + 31_000})[
-        "referenceReceiptCommitted"
-    ]
+    assert not ledger.admit(offer, **{**args, "now_ms": NOW + 31_000})["referenceReceiptCommitted"]
     with sqlite3.connect(ledger.path) as db:
         assert db.execute("SELECT count(*) FROM field_receipt417").fetchone() == (1,)
 
