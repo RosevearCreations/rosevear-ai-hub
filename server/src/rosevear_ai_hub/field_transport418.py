@@ -1,0 +1,191 @@
+"""Opt-in dedicated field custody transport. No installed route or automatic send.
+
+The owner-signed manifest must authorize the precise role and peer. A live
+response authenticates signed claims, not independent database access or
+physical recovery. Existing generic health/TEST endpoints are never used.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import ssl
+import time
+from typing import Any
+from urllib.parse import urlencode
+from uuid import UUID
+
+from rosevear_ai_hub import field_evidence416 as contract
+from rosevear_ai_hub.master_shell349 import FIELD_CAPABILITIES418
+from rosevear_ai_hub.master_transport352 import _on_original_host352
+from rosevear_ai_hub.service_identity347 import Registry347, _canonical, _digest
+from rosevear_ai_hub.transport348 import PeerEnrollment348, _enrolled, _tls_peer_pin348
+
+ADMIT_PATH = "/internal/rosevear/master/field-evidence/v1/admit"
+AUDIT_PATH = "/internal/rosevear/master/field-evidence/v1/readback"
+MAX_BYTES = 8192
+
+
+def _approved_peer(peer: PeerEnrollment348, enrollment: dict[str, Any], role: str) -> bool:
+    if not (
+        _enrolled(peer)
+        and enrollment.get("accepted") is True
+        and peer.source == contract.SOURCE
+        and peer.destination == role
+        and peer.peer_protocols == ("1.1",)
+        and FIELD_CAPABILITIES418[role] in peer.peer_capabilities
+    ):
+        return False
+    matches = [p for p in enrollment["payload"]["peers"] if p["id"] == role]
+    return len(matches) == 1 and matches[0] == {
+        "id": role,
+        "hostname": peer.hostname,
+        "port": peer.port,
+        "tlsLeafPin": peer.server_cert_pin,
+        "capabilities": list(peer.peer_capabilities),
+        "protocols": list(peer.peer_protocols),
+    }
+
+
+def _clock() -> int:
+    return int(time.time() * 1000)
+
+
+def _request(peer: PeerEnrollment348, method: str, path: str, body: bytes | None) -> Any:
+    # Never follow redirects, accept a caller-selected URL or retry an ambiguous
+    # admission. No bearer token or raw field evidence is transmitted.
+    ctx = ssl.create_default_context(cafile=str(peer.ca_file))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = True
+    ctx.load_cert_chain(certfile=str(peer.client_cert_file), keyfile=str(peer.client_key_file))
+    conn = http.client.HTTPSConnection(peer.hostname, peer.port, timeout=5, context=ctx)
+    try:
+        conn.connect()
+        if not _tls_peer_pin348(conn.sock, peer.server_cert_pin):
+            raise ValueError("PEER_PIN_MISMATCH")
+        conn.request(
+            method,
+            path,
+            body=body,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+        )
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("PEER_HTTP_HOLD")
+        raw = response.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise ValueError("PEER_RESPONSE_TOO_LARGE")
+        return json.loads(raw)
+    finally:
+        conn.close()
+
+
+def _receipt(signed: Any, offer: Any, expected: dict[str, Any]) -> dict[str, Any]:
+    p = contract._payload(
+        signed,
+        contract.RECEIPT_FIELDS,
+        contract.RECEIPT_SCHEMA,
+        contract.RECEIVER,
+        contract.SOURCE,
+        **expected,
+    )
+    receipt_id = UUID(p["receiptId"])
+    o = offer["payload"]
+    if not (
+        receipt_id.version == 4
+        and str(receipt_id) == p["receiptId"]
+        and p["offerDigest"] == _digest(offer)
+        and p["recordDigest"] == _digest(contract.committed_record416(p))
+        and type(p["committedAtMs"]) is int
+        and o["issuedAtMs"] <= p["committedAtMs"] <= p["issuedAtMs"] < o["expiresAtMs"]
+    ):
+        raise ValueError("COMMITTED_RECEIPT_SCOPE_INVALID")
+    return p
+
+
+def deliver_field418(
+    *,
+    offer: Any,
+    receiver: PeerEnrollment348,
+    auditor: PeerEnrollment348,
+    enrollment: dict[str, Any],
+    registry: Registry347,
+    handoff_sha: str,
+    challenge: str,
+) -> dict[str, Any]:
+    """One explicit offer, then a separate authenticated auditor GET.
+
+    Caller loads enrollment and registry from existing trusted local owner
+    verification. The pre-signed offer and challenge are independently acquired.
+    An ambiguous response must be reconciled by the receiver; never auto-resend.
+    """
+    result = {
+        "state": "HOLD",
+        "receiverRequestAttempted": False,
+        "receiverSignedReceiptVerified": False,
+        "auditorRequestAttempted": False,
+        "signedCustodyClaimsCorrelated": False,
+        "providerBackedIdentityIndependentlyVerified": False,
+        "independentReceiverCustodyVerified": False,
+        "durableReplayLedgerVerified": False,
+        "operationalFieldAcknowledgementVerified": False,
+        "originalHostRecoveryAccepted": False,
+        "automaticRecoveryAuthorized": False,
+    }
+    try:
+        if not (
+            _on_original_host352()
+            and _approved_peer(receiver, enrollment, contract.RECEIVER)
+            and _approved_peer(auditor, enrollment, contract.AUDITOR)
+            and (receiver.hostname, receiver.port) != (auditor.hostname, auditor.port)
+            and receiver.server_cert_pin != auditor.server_cert_pin
+        ):
+            raise ValueError("DEDICATED_OWNER_APPROVED_PEERS_REQUIRED")
+        expected = {
+            "registry": registry,
+            "handoff_sha": handoff_sha,
+            "manifest_sha": _digest(enrollment["payload"]),
+            "challenge": challenge,
+            "now_ms": _clock(),
+        }
+        contract.verify_offer416(offer, **expected)
+        raw = _canonical(offer)
+        if len(raw) > MAX_BYTES:
+            raise ValueError("OFFER_TOO_LARGE")
+        result["receiverRequestAttempted"] = True
+        response = _request(receiver, "POST", ADMIT_PATH, raw)
+        if type(response) is not dict or set(response) != {"receipt"}:
+            raise ValueError("DEDICATED_RECEIPT_REQUIRED")
+        signed = response["receipt"]
+        expected["now_ms"] = _clock()
+        p = _receipt(signed, offer, expected)
+        result["receiverSignedReceiptVerified"] = True
+        result["receiptId"] = p["receiptId"]
+        # The auditor receives identifiers only, never the source's copy of the
+        # committed receipt. It must independently retrieve the receiver record.
+        query = urlencode({"receipt_id": p["receiptId"], "challenge": challenge})
+        result["auditorRequestAttempted"] = True
+        read = _request(auditor, "GET", AUDIT_PATH + "?" + query, None)
+        if type(read) is not dict or set(read) != {"readback"}:
+            raise ValueError("DEDICATED_READBACK_REQUIRED")
+        bundle = {"offer": offer, "receipt": signed, "readback": read["readback"]}
+        expected["now_ms"] = _clock()
+        review = contract.review_bundle416(bundle, **expected)
+        if not review["signedCustodyClaimsCorrelated"]:
+            raise ValueError("INDEPENDENT_SIGNED_READBACK_INVALID")
+        return {
+            **result,
+            "state": "PINNED_PEERS_SIGNED_CUSTODY_CLAIMS_FIELD_HOLD",
+            "signedCustodyClaimsCorrelated": True,
+            "bundleDigest": review["bundleDigest"],
+            "bundle": bundle,
+            "reason": "PROVIDER_ADMISSION_AND_INDEPENDENT_COMMITTED_READBACK_REQUIRED",
+        }
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
+        return {
+            **result,
+            "reason": "RECONCILE_RECEIVER_BEFORE_RETRY"
+            if result["receiverRequestAttempted"]
+            else "DEDICATED_CONTRACT_OR_APPROVAL_UNAVAILABLE",
+        }
