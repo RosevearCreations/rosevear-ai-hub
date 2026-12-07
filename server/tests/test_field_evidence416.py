@@ -11,7 +11,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from rosevear_ai_hub import field_evidence416 as contract
+from rosevear_ai_hub import field_transport418 as transport
 from rosevear_ai_hub.field_admission417 import FieldAdmission417
+from rosevear_ai_hub.master_shell349 import FIELD_CAPABILITIES418
 from rosevear_ai_hub.service_identity347 import (
     Channel347,
     PublicKey347,
@@ -19,6 +21,7 @@ from rosevear_ai_hub.service_identity347 import (
     _canonical,
     _digest,
 )
+from rosevear_ai_hub.transport348 import PeerEnrollment348
 
 NOW = 1_800_000_000_000
 HANDOFF = "a" * 64
@@ -255,3 +258,150 @@ def test_build417_concurrent_identical_submissions_return_one_receipt(tmp_path):
     assert all(report["referenceReceiptCommitted"] for report in reports)
     assert sum(not report["idempotentRetry"] for report in reports) == 1
     assert len({_digest(report["receipt"]) for report in reports}) == 1
+
+
+def transport_fixture418(tmp_path, monkeypatch):
+    bundle, kwargs, sign = fixture()
+    cert = tmp_path / "fixture.pem"
+    cert.write_text("synthetic fixture, no network", encoding="ascii")
+    peers = []
+    for role, pin in ((contract.RECEIVER, "d" * 64), (contract.AUDITOR, "e" * 64)):
+        peers.append(
+            PeerEnrollment348(
+                source=contract.SOURCE,
+                destination=role,
+                hostname=role + ".invalid",
+                port=443,
+                server_cert_pin=pin,
+                client_cert_pin="f" * 64,
+                ca_file=cert,
+                client_cert_file=cert,
+                client_key_file=cert,
+                peer_protocols=("1.1",),
+                peer_capabilities=(FIELD_CAPABILITIES418[role],),
+                owner_approved=True,
+            )
+        )
+    enrollment = {
+        "accepted": True,
+        "payload": {
+            "peers": [
+                {
+                    "id": p.destination,
+                    "hostname": p.hostname,
+                    "port": p.port,
+                    "tlsLeafPin": p.server_cert_pin,
+                    "capabilities": list(p.peer_capabilities),
+                    "protocols": list(p.peer_protocols),
+                }
+                for p in peers
+            ],
+        },
+    }
+    manifest = _digest(enrollment["payload"])
+    offer = sign({**bundle["offer"]["payload"], "manifestDigest": manifest})
+    receipt = {
+        **bundle["receipt"]["payload"],
+        "manifestDigest": manifest,
+        "offerDigest": _digest(offer),
+    }
+    receipt["recordDigest"] = _digest(contract.committed_record416(receipt))
+    signed = sign(receipt)
+    readback = sign(
+        {
+            **bundle["readback"]["payload"],
+            "manifestDigest": manifest,
+            "offerDigest": _digest(offer),
+            "recordDigest": receipt["recordDigest"],
+            "receiptDigest": _digest(signed),
+        }
+    )
+    monkeypatch.setattr(transport, "_on_original_host352", lambda: True)
+    monkeypatch.setattr(transport, "_clock", lambda: NOW)
+    args = {
+        "offer": offer,
+        "receiver": peers[0],
+        "auditor": peers[1],
+        "enrollment": enrollment,
+        "registry": kwargs["registry"],
+        "handoff_sha": HANDOFF,
+        "challenge": CHALLENGE,
+    }
+    return args, signed, readback
+
+
+def test_build418_independent_auditor_receives_identifiers_only(tmp_path, monkeypatch):
+    args, receipt, readback = transport_fixture418(tmp_path, monkeypatch)
+    calls = []
+
+    def request(peer, method, path, body):
+        calls.append((peer.destination, method, path, body))
+        if peer.destination == contract.RECEIVER:
+            return {"receipt": receipt}
+        return {"readback": readback}
+
+    monkeypatch.setattr(transport, "_request", request)
+    result = transport.deliver_field418(**args)
+    assert result["signedCustodyClaimsCorrelated"]
+    assert calls[0] == (
+        contract.RECEIVER,
+        "POST",
+        transport.ADMIT_PATH,
+        _canonical(args["offer"]),
+    )
+    assert calls[1] == (
+        contract.AUDITOR,
+        "GET",
+        transport.AUDIT_PATH
+        + "?receipt_id="
+        + receipt["payload"]["receiptId"]
+        + "&challenge="
+        + CHALLENGE,
+        None,
+    )
+    assert not result["providerBackedIdentityIndependentlyVerified"]
+    assert not result["independentReceiverCustodyVerified"]
+    assert not result["operationalFieldAcknowledgementVerified"]
+
+
+def test_build418_unapproved_peers_or_wrong_offer_never_send(tmp_path, monkeypatch):
+    args, _, _ = transport_fixture418(tmp_path, monkeypatch)
+
+    def unexpected(*unused):
+        pytest.fail("no network attempt expected")
+
+    monkeypatch.setattr(transport, "_request", unexpected)
+    for altered in (
+        {"handoff_sha": "9" * 64},
+        {"challenge": "9" * 64},
+        {"auditor": args["receiver"]},
+        {"enrollment": {"accepted": False}},
+    ):
+        result = transport.deliver_field418(**{**args, **altered})
+        assert not result["receiverRequestAttempted"]
+        assert result["state"] == "HOLD"
+
+
+def test_build418_ambiguous_or_wrong_receipt_never_retries(tmp_path, monkeypatch):
+    args, receipt, _ = transport_fixture418(tmp_path, monkeypatch)
+    calls = []
+
+    def request(peer, method, path, body):
+        calls.append(peer.destination)
+        if peer.destination == contract.RECEIVER:
+            return {"receipt": receipt}
+        raise OSError("auditor unavailable")
+
+    monkeypatch.setattr(transport, "_request", request)
+    result = transport.deliver_field418(**args)
+    assert calls == [contract.RECEIVER, contract.AUDITOR]
+    assert result["receiverSignedReceiptVerified"]
+    assert result["receiptId"] == receipt["payload"]["receiptId"]
+    assert result["reason"] == "RECONCILE_RECEIVER_BEFORE_RETRY"
+    assert not result["signedCustodyClaimsCorrelated"]
+    calls.clear()
+    receipt["signature"] = "0" * 128
+    result = transport.deliver_field418(**args)
+    assert calls == [contract.RECEIVER]
+    assert not result["auditorRequestAttempted"]
+    assert result["reason"] == "RECONCILE_RECEIVER_BEFORE_RETRY"
