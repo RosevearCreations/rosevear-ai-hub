@@ -234,7 +234,15 @@ class FieldAdmission417:
                 "idempotentRetry": retry,
                 "receipt": signed,
             }
-        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        except (
+            OSError,
+            sqlite3.Error,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            OverflowError,
+        ):
             return {**report, "reason": "ADMISSION_OR_DURABLE_COMMIT_REJECTED"}
 
     def readback(
