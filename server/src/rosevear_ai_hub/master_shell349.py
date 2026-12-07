@@ -113,7 +113,11 @@ def verify_manifest349(
             and len(set(peer["capabilities"])) == len(peer["capabilities"])
             and set(peer["capabilities"]).issubset(
                 set(CAPABILITIES)
-                | ({FIELD_CAPABILITIES418[peer["id"]]} if peer["id"] in FIELD_CAPABILITIES418 else set())
+                | (
+                    {FIELD_CAPABILITIES418[peer["id"]]}
+                    if peer["id"] in FIELD_CAPABILITIES418
+                    else set()
+                )
             )
             and type(peer["protocols"]) is list
             and set(peer["protocols"]) == {"1.1"}
