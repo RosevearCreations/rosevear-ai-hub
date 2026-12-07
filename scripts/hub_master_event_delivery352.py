@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from rosevear_ai_hub.field_evidence416 import review_bundle416
+from rosevear_ai_hub.field_transport418 import deliver_field418
 from rosevear_ai_hub.master_bus351 import MasterEventBus351
 from rosevear_ai_hub.master_registry352 import load_master_registry352
 from rosevear_ai_hub.master_shell349 import ORIGINAL_HOST, load_local_manifest349
@@ -43,6 +44,8 @@ def main() -> int:
     mode.add_argument("--status", action="store_true")
     mode.add_argument("--review-field-handoff", help="Independently reviewed Build414 SHA-256")
     mode.add_argument("--review-field-custody-bundle", type=Path)
+    mode.add_argument("--deliver-field-offer", type=Path, help="One independently approved signed offer")
+    parser.add_argument("--field-result-file", type=Path, help="New private local result file")
     parser.add_argument("--expected-handoff-digest")
     parser.add_argument("--expected-receiver-challenge")
     parser.add_argument("--message-id", help="SHA-256 event ID for operator-ack")
@@ -100,6 +103,58 @@ def main() -> int:
         except (OSError, ValueError, TypeError):
             print("HOLD_FIELD_CUSTODY_BUNDLE_UNAVAILABLE")
         return 2  # Offline signed claims cannot establish live custody or field acceptance.
+    if args.deliver_field_offer is not None:
+        path, output = args.deliver_field_offer, args.field_result_file
+        tls = [os.environ.get(k) for k in (
+            "ROSEVEAR_QL461_TLS_CA", "ROSEVEAR_QL461_TLS_CERT", "ROSEVEAR_QL461_TLS_KEY",
+        )]
+        if not all(tls) or output is None:
+            print("HOLD_FIELD_TRANSPORT_CONFIGURATION_REQUIRED")
+            return 2
+        try:
+            if (
+                not path.is_file() or path.is_symlink() or path.stat().st_size > 8192
+                or output.exists() or output.is_symlink() or not output.parent.is_dir()
+            ):
+                raise ValueError("FIELD_INPUT_OR_NEW_OUTPUT_REQUIRED")
+            with path.open("rb") as stream:
+                raw = stream.read(8193)
+            if len(raw) > 8192:
+                raise ValueError("FIELD_OFFER_SIZE")
+            offer = json.loads(raw)
+            cert = Path(tls[1]).read_text(encoding="ascii")
+            client_pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
+
+            def approved_peer(role):
+                meta = next(p for p in enrollment["payload"]["peers"] if p["id"] == role)
+                return PeerEnrollment348(
+                    source="rosevear-ai-hub", destination=role,
+                    hostname=meta["hostname"], port=meta["port"],
+                    server_cert_pin=meta["tlsLeafPin"], client_cert_pin=client_pin,
+                    ca_file=Path(tls[0]), client_cert_file=Path(tls[1]),
+                    client_key_file=Path(tls[2]),
+                    peer_protocols=tuple(meta["protocols"]),
+                    peer_capabilities=tuple(meta["capabilities"]), owner_approved=True,
+                )
+
+            receiver = approved_peer("ai-data-platform")
+            auditor = approved_peer("rosevear-comms-hub")
+            # Reserve a new local result before sending. Even an interrupted
+            # attempt requires reconciliation, not automatic repeat admission.
+            with output.open("x", encoding="utf-8") as stream:
+                report = deliver_field418(
+                    offer=offer, receiver=receiver, auditor=auditor,
+                    enrollment=enrollment, registry=registry,
+                    handoff_sha=args.expected_handoff_digest,
+                    challenge=args.expected_receiver_challenge,
+                )
+                json.dump(report, stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            print(report["state"])
+        except (OSError, ValueError, TypeError, KeyError, StopIteration):
+            print("HOLD_FIELD_TRANSPORT_OR_RESULT_UNAVAILABLE_RECONCILE_BEFORE_RETRY")
+        return 2  # No operational field acceptance from signed peer claims alone.
     journal = MasterDeliveryLedger352(Path(values["ROSEVEAR_QL461_OUTBOX_DB"]))
     if args.review_field_handoff is not None:
         # Read the existing protected ledger only, without initialization or sends.
