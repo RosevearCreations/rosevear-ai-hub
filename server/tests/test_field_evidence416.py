@@ -1,6 +1,9 @@
 """Synthetic keys and receipts never establish real receiver custody."""
 
 import hashlib
+import json
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -8,7 +11,14 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from rosevear_ai_hub import field_evidence416 as contract
-from rosevear_ai_hub.service_identity347 import PublicKey347, Registry347, _canonical, _digest
+from rosevear_ai_hub.field_admission417 import FieldAdmission417
+from rosevear_ai_hub.service_identity347 import (
+    Channel347,
+    PublicKey347,
+    Registry347,
+    _canonical,
+    _digest,
+)
 
 NOW = 1_800_000_000_000
 HANDOFF = "a" * 64
@@ -16,7 +26,7 @@ MANIFEST = "b" * 64
 CHALLENGE = "c" * 64
 
 
-def fixture():
+def fixture(*, include_keys=False):
     keys = {
         role: Ed25519PrivateKey.generate()
         for role in (contract.SOURCE, contract.RECEIVER, contract.AUDITOR)
@@ -80,6 +90,8 @@ def fixture():
         "challenge": CHALLENGE,
         "now_ms": NOW,
     }
+    if include_keys:
+        return bundle, kwargs, sign, keys
     return bundle, kwargs, sign
 
 
@@ -155,3 +167,93 @@ def test_independent_expectations_key_enrollment_and_readback_required():
     assert not contract.review_bundle416({**bundle, "readback": sign(wrong_issuer)}, **kwargs)[
         "signedCustodyClaimsCorrelated"
     ]
+
+
+def admission_fixture417(tmp_path):
+    bundle, expected, sign, keys = fixture(include_keys=True)
+    ledger = FieldAdmission417(tmp_path / "reference.sqlite")
+    assert ledger.initialize()
+    grant = {
+        "challenge": CHALLENGE,
+        "handoff_sha": HANDOFF,
+        "manifest_sha": MANIFEST,
+        "now_ms": NOW - 20_000,
+        "expires_ms": NOW + 30_000,
+    }
+    assert ledger.provision_challenge(**grant)
+    args = {
+        **expected,
+        "channel": Channel347(True, contract.SOURCE, contract.RECEIVER),
+        "receiver_key": keys[contract.RECEIVER],
+        "receiver_key_id": "key-" + contract.RECEIVER + "-416",
+    }
+    return ledger, bundle["offer"], args, grant, sign
+
+
+def test_build417_commits_once_and_reads_exact_row_after_reopening(tmp_path):
+    ledger, offer, args, _, _ = admission_fixture417(tmp_path)
+    first = ledger.admit(offer, **args)
+    assert first["referenceReceiptCommitted"]
+    assert not first["idempotentRetry"]
+    assert not first["liveReceiverDeploymentVerified"]
+    reopened = FieldAdmission417(ledger.path)
+    retry = reopened.admit(offer, **args)
+    assert retry["idempotentRetry"]
+    assert retry["receipt"] == first["receipt"]
+    read_args = {
+        key: args[key] for key in ("registry", "handoff_sha", "manifest_sha", "challenge", "now_ms")
+    }
+    read_args["channel"] = Channel347(True, contract.AUDITOR, contract.RECEIVER)
+    read_args["receipt_id"] = first["receipt"]["payload"]["receiptId"]
+    read = reopened.readback(offer, **read_args)
+    assert read["receipt"] == first["receipt"]
+    assert read["recordDigest"] == first["receipt"]["payload"]["recordDigest"]
+    assert not read["independentLiveCustodyVerified"]
+    assert reopened.readback(offer, **{**read_args, "channel": args["channel"]}) is None
+    assert reopened.readback(offer, **{**read_args, "receipt_id": str(uuid4())}) is None
+    with sqlite3.connect(ledger.path) as db:
+        record = read["record"]
+        record["customerDataIncluded"] = 0
+        db.execute("UPDATE field_receipt417 SET committed_record=?", (json.dumps(record),))
+    assert reopened.readback(offer, **read_args) is None
+    assert not reopened.admit(offer, **args)["referenceReceiptCommitted"]
+
+
+def test_build417_rejects_unprovisioned_conflicting_expired_and_wrong_key(tmp_path):
+    ledger, offer, args, grant, sign = admission_fixture417(tmp_path)
+    missing = FieldAdmission417(tmp_path / "missing.sqlite")
+    assert not missing.admit(offer, **args)["referenceReceiptCommitted"]
+    assert not missing.path.exists()
+    assert not ledger.admit(
+        offer, **{**args, "receiver_key": Ed25519PrivateKey.generate()}
+    )["referenceReceiptCommitted"]
+    assert not ledger.admit(
+        offer, **{**args, "channel": Channel347(False, contract.SOURCE, contract.RECEIVER)}
+    )["referenceReceiptCommitted"]
+    assert ledger.admit(offer, **args)["referenceReceiptCommitted"]
+    changed = sign({**offer["payload"], "issuedAtMs": NOW - 9_000})
+    assert not ledger.admit(changed, **args)["referenceReceiptCommitted"]
+    other = "d" * 64
+    assert ledger.provision_challenge(**{**grant, "challenge": other})
+    other_offer = sign({**offer["payload"], "challenge": other})
+    assert not ledger.admit(other_offer, **{**args, "challenge": other})[
+        "referenceReceiptCommitted"
+    ]
+    assert not ledger.admit(offer, **{**args, "now_ms": NOW + 31_000})[
+        "referenceReceiptCommitted"
+    ]
+    with sqlite3.connect(ledger.path) as db:
+        assert db.execute("SELECT count(*) FROM field_receipt417").fetchone() == (1,)
+
+
+def test_build417_concurrent_identical_submissions_return_one_receipt(tmp_path):
+    ledger, offer, args, _, _ = admission_fixture417(tmp_path)
+
+    def send(_):
+        return FieldAdmission417(ledger.path).admit(offer, **args)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        reports = list(pool.map(send, range(4)))
+    assert all(report["referenceReceiptCommitted"] for report in reports)
+    assert sum(not report["idempotentRetry"] for report in reports) == 1
+    assert len({_digest(report["receipt"]) for report in reports}) == 1
