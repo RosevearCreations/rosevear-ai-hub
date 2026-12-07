@@ -40,6 +40,7 @@ def main() -> int:
     mode.add_argument("--deliver", help="Deliver exact queued SHA-256 message ID")
     mode.add_argument("--operator-ack", type=Path, help="Signed Comms operator ACK receipt file")
     mode.add_argument("--status", action="store_true")
+    mode.add_argument("--review-field-handoff", help="Independently reviewed Build414 SHA-256")
     parser.add_argument("--message-id", help="SHA-256 event ID for operator-ack")
     parser.add_argument(
         "--pilot-audience", choices=("ai-data-platform", "rosevear-comms-hub"),
@@ -77,6 +78,14 @@ def main() -> int:
         return 2
     manifest_sha = _digest(enrollment["payload"])
     journal = MasterDeliveryLedger352(Path(values["ROSEVEAR_QL461_OUTBOX_DB"]))
+    if args.review_field_handoff is not None:
+        # Read the existing protected ledger only, without initialization or sends.
+        report = journal.review_handoff415(
+            evidence_sha=args.review_field_handoff, manifest_sha=manifest_sha,
+            registry=registry, now_ms=now,
+        )
+        print(json.dumps(report, sort_keys=True))
+        return 2  # Independent receiver field custody always remains outstanding.
     if not journal.initialize():
         print("HOLD_DURABLE_OUTBOX_UNAVAILABLE")
         return 2
