@@ -55,12 +55,8 @@ def fixture():
     def sign(p):
         return {"payload": p, "signature": keys[p["issuer"]].sign(_canonical(p)).hex()}
 
-    offer = sign(
-        payload(contract.OFFER_SCHEMA, contract.SOURCE, contract.RECEIVER, NOW - 10_000)
-    )
-    receipt = payload(
-        contract.RECEIPT_SCHEMA, contract.RECEIVER, contract.SOURCE, NOW - 5_000
-    )
+    offer = sign(payload(contract.OFFER_SCHEMA, contract.SOURCE, contract.RECEIVER, NOW - 10_000))
+    receipt = payload(contract.RECEIPT_SCHEMA, contract.RECEIVER, contract.SOURCE, NOW - 5_000)
     receipt.update(
         offerDigest=_digest(offer),
         receiptId=str(uuid4()),
