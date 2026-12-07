@@ -30,6 +30,10 @@ SLAVE_SHELLS = ("iCamp", "YW")
 BUSINESSES = ("devilndove", "rosiedazzlers")
 PEERS = (*MASTER_MODULES, *SLAVE_SHELLS, *BUSINESSES)
 CAPABILITIES = ("governance.readonly", "business.health.readonly", "master.health.readonly")
+FIELD_CAPABILITIES418 = {
+    "ai-data-platform": "master.field-evidence.admit",
+    "rosevear-comms-hub": "master.field-evidence.audit",
+}
 THEMES = ("instrument", "nebula", "aurora")
 MAX_MANIFEST_BYTES = 32_768
 MAX_VALIDITY_MS = 30 * 86_400_000
@@ -107,7 +111,10 @@ def verify_manifest349(
             and type(peer["capabilities"]) is list
             and len(peer["capabilities"]) >= 1
             and len(set(peer["capabilities"])) == len(peer["capabilities"])
-            and set(peer["capabilities"]).issubset(CAPABILITIES)
+            and set(peer["capabilities"]).issubset(
+                set(CAPABILITIES)
+                | ({FIELD_CAPABILITIES418[peer["id"]]} if peer["id"] in FIELD_CAPABILITIES418 else set())
+            )
             and type(peer["protocols"]) is list
             and set(peer["protocols"]) == {"1.1"}
         ):
