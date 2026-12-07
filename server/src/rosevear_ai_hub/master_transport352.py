@@ -532,8 +532,11 @@ class MasterDeliveryLedger352:
             # Require enrolled keys at current time too; the historical event
             # cannot substitute an expired or revoked identity.
             proof = verify_event352(
-                event, registry=registry, manifest_sha=manifest_sha,
-                now_ms=now_ms, allow_expired=True,
+                event,
+                registry=registry,
+                manifest_sha=manifest_sha,
+                now_ms=now_ms,
+                allow_expired=True,
             )
             if not proof["verified"]:
                 return hold("SOURCE_EVENT_SIGNATURE_OR_TRUST_INVALID")
@@ -553,14 +556,16 @@ class MasterDeliveryLedger352:
             if not (
                 type(issued) is int
                 and created <= issued <= updated < p["expiresAtMs"]
-                and registry.resolve(audience, ack_payload["keyId"], at_ms=now_ms)
-                is not None
+                and registry.resolve(audience, ack_payload["keyId"], at_ms=now_ms) is not None
             ):
                 return hold("ACK_COMMIT_CHRONOLOGY_OR_CURRENT_TRUST_INVALID")
             # Verify at the recorded commit instant, not an invented earlier
             # timestamp or the current time after a legitimate ACK expired.
             verified = verify_ack352(
-                ack, expected_event=p, registry=registry, now_ms=updated,
+                ack,
+                expected_event=p,
+                registry=registry,
+                now_ms=updated,
             )
             if not verified["verified"]:
                 return hold("RECEIVER_ACK_SIGNATURE_OR_SCOPE_INVALID")
