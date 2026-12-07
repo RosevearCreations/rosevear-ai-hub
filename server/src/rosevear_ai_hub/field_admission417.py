@@ -12,7 +12,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -115,12 +115,15 @@ class FieldAdmission417:
                 **expected,
             )
             projected = contract.committed_record416(p)
+            receipt_id = UUID(p["receiptId"])
             return (
-                type(p["committedAtMs"]) is int
+                receipt_id.version == 4
+                and str(receipt_id) == p["receiptId"]
+                and type(p["committedAtMs"]) is int
                 and offer["payload"]["issuedAtMs"] <= p["committedAtMs"] <= p["issuedAtMs"]
                 and p["issuedAtMs"] < offer["payload"]["expiresAtMs"]
                 and p["offerDigest"] == _digest(offer)
-                and record == projected
+                and _canonical(record) == _canonical(projected)
                 and p["recordDigest"] == _digest(projected)
             )
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
@@ -231,7 +234,7 @@ class FieldAdmission417:
                 "idempotentRetry": retry,
                 "receipt": signed,
             }
-        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError):
+        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, OverflowError):
             return {**report, "reason": "ADMISSION_OR_DURABLE_COMMIT_REJECTED"}
 
     def readback(
