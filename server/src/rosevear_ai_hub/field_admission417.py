@@ -102,9 +102,7 @@ class FieldAdmission417:
             return False
 
     @staticmethod
-    def _receipt_valid(
-        signed: Any, record: Any, offer: Any, expected: dict[str, Any]
-    ) -> bool:
+    def _receipt_valid(signed: Any, record: Any, offer: Any, expected: dict[str, Any]) -> bool:
         try:
             p = contract._payload(
                 signed,
