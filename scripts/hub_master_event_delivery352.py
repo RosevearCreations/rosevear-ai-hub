@@ -20,6 +20,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from rosevear_ai_hub.field_evidence416 import review_bundle416
 from rosevear_ai_hub.master_bus351 import MasterEventBus351
 from rosevear_ai_hub.master_registry352 import load_master_registry352
 from rosevear_ai_hub.master_shell349 import ORIGINAL_HOST, load_local_manifest349
@@ -41,6 +42,9 @@ def main() -> int:
     mode.add_argument("--operator-ack", type=Path, help="Signed Comms operator ACK receipt file")
     mode.add_argument("--status", action="store_true")
     mode.add_argument("--review-field-handoff", help="Independently reviewed Build414 SHA-256")
+    mode.add_argument("--review-field-custody-bundle", type=Path)
+    parser.add_argument("--expected-handoff-digest")
+    parser.add_argument("--expected-receiver-challenge")
     parser.add_argument("--message-id", help="SHA-256 event ID for operator-ack")
     parser.add_argument(
         "--pilot-audience", choices=("ai-data-platform", "rosevear-comms-hub"),
@@ -77,6 +81,25 @@ def main() -> int:
         print("HOLD_SIGNED_MASTER_KEY_REGISTRY")
         return 2
     manifest_sha = _digest(enrollment["payload"])
+    if args.review_field_custody_bundle is not None:
+        path = args.review_field_custody_bundle
+        try:
+            if not path.is_file() or path.is_symlink() or path.stat().st_size > 16384:
+                raise ValueError("BUNDLE_SIZE_OR_PATH")
+            with path.open("rb") as stream:
+                raw = stream.read(16385)
+            if len(raw) > 16384:
+                raise ValueError("BUNDLE_SIZE")
+            report = review_bundle416(
+                json.loads(raw), registry=registry,
+                handoff_sha=args.expected_handoff_digest,
+                manifest_sha=manifest_sha, challenge=args.expected_receiver_challenge,
+                now_ms=now,
+            )
+            print(json.dumps(report, sort_keys=True))
+        except (OSError, ValueError, TypeError):
+            print("HOLD_FIELD_CUSTODY_BUNDLE_UNAVAILABLE")
+        return 2  # Offline signed claims cannot establish live custody or field acceptance.
     journal = MasterDeliveryLedger352(Path(values["ROSEVEAR_QL461_OUTBOX_DB"]))
     if args.review_field_handoff is not None:
         # Read the existing protected ledger only, without initialization or sends.
