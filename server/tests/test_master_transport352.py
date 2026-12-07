@@ -506,9 +506,7 @@ def test_build415_exact_signed_ack_readback_never_claims_field_custody(monkeypat
         nonce="N" * 32,
     )
     assert event is not None
-    assert journal.queue(
-        signed=event, registry=registry, manifest_sha=MANIFEST_SHA, now_ms=NOW
-    )
+    assert journal.queue(signed=event, registry=registry, manifest_sha=MANIFEST_SHA, now_ms=NOW)
     assert journal.review_handoff415(**args)["state"] == "HOLD"
     ack = _ack(keys, event)
     ack["payload"]["issuer"] = "ai-data-platform"
@@ -534,9 +532,9 @@ def test_build415_exact_signed_ack_readback_never_claims_field_custody(monkeypat
         "changesMade",
     ):
         assert result[field] is False
-    assert not journal.review_handoff415(
-        **{**args, "evidence_sha": "c" * 64}
-    )["historicalSourceAckReadbackMatched"]
+    assert not journal.review_handoff415(**{**args, "evidence_sha": "c" * 64})[
+        "historicalSourceAckReadbackMatched"
+    ]
     # A stage or stored signature alone is insufficient. A future-dated commit,
     # expired-at-commit ACK, or mismatched digest must remain HOLD.
     with sqlite3.connect(journal.path) as db:
