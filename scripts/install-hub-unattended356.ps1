@@ -193,6 +193,12 @@ if ($Inspect -or (-not $Enable -and -not $Disable)) {
         recoveryIdentityVerified=[bool]$script:identityReports[$recoveryName].identityVerified
         bootMismatchCodes=@($script:identityReports[$bootName].reasonCodes)
         recoveryMismatchCodes=@($script:identityReports[$recoveryName].reasonCodes)
+        bootArgumentDiagnostic407=$script:identityReports[$bootName].argumentDiagnostic407
+        recoveryArgumentDiagnostic407=$script:identityReports[$recoveryName].argumentDiagnostic407
+        bootKnownSwitchCase421=$script:identityReports[$bootName].knownPowerShellSwitchCaseEquivalent421
+        recoveryKnownSwitchCase421=$script:identityReports[$recoveryName].knownPowerShellSwitchCaseEquivalent421
+        bootPathCaseRepairRequired421=$script:identityReports[$bootName].argumentPathCaseStillRequiresExactRepair421
+        recoveryPathCaseRepairRequired421=$script:identityReports[$recoveryName].argumentPathCaseStillRequiresExactRepair421
         bootCheckFlags=$script:identityReports[$bootName].checks
         recoveryCheckFlags=$script:identityReports[$recoveryName].checks
         pinnedConfigurationPresent=(Test-Path -LiteralPath $cfgPath -PathType Leaf)
