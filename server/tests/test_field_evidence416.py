@@ -405,3 +405,77 @@ def test_build418_ambiguous_or_wrong_receipt_never_retries(tmp_path, monkeypatch
     assert calls == [contract.RECEIVER]
     assert not result["auditorRequestAttempted"]
     assert result["reason"] == "RECONCILE_RECEIVER_BEFORE_RETRY"
+
+
+def test_build419_checkpoint_precedes_auditor_and_resume_never_posts(tmp_path, monkeypatch):
+    args, receipt, readback = transport_fixture418(tmp_path, monkeypatch)
+    events = []
+    saved = {}
+
+    def checkpoint(pair):
+        saved.update(pair)
+        events.append("checkpoint")
+
+    def unavailable(peer, method, path, body):
+        events.append(method)
+        if peer.destination == contract.RECEIVER:
+            return {"receipt": receipt}
+        raise OSError("auditor unavailable")
+
+    monkeypatch.setattr(transport, "_request", unavailable)
+    report = transport.deliver_field418(**args, receipt_checkpoint=checkpoint)
+    assert events == ["POST", "checkpoint", "GET"]
+    assert report["localReceiptCheckpointWritten"]
+    assert saved == {"offer": args["offer"], "receipt": receipt}
+    assert not report["signedCustodyClaimsCorrelated"]
+
+    def recovered(peer, method, path, body):
+        events.append(method)
+        assert peer.destination == contract.AUDITOR
+        assert method == "GET" and body is None
+        return {"readback": readback}
+
+    monkeypatch.setattr(transport, "_request", recovered)
+    resume = {key: value for key, value in args.items() if key != "offer"}
+    report = transport.resume_readback419(checkpoint=saved, **resume)
+    assert events == ["POST", "checkpoint", "GET", "GET"]
+    assert report["signedCustodyClaimsCorrelated"]
+    assert not report["receiverRequestAttempted"]
+    assert not report["operationalFieldAcknowledgementVerified"]
+    assert not report["independentReceiverCustodyVerified"]
+
+
+def test_build419_checkpoint_failure_prevents_audit_and_invalid_resume_never_sends(
+    tmp_path, monkeypatch
+):
+    args, receipt, _ = transport_fixture418(tmp_path, monkeypatch)
+    calls = []
+
+    def request(peer, method, path, body):
+        calls.append(method)
+        assert method == "POST"
+        return {"receipt": receipt}
+
+    def disk_failure(pair):
+        raise OSError("checkpoint storage unavailable")
+
+    monkeypatch.setattr(transport, "_request", request)
+    report = transport.deliver_field418(**args, receipt_checkpoint=disk_failure)
+    assert calls == ["POST"]
+    assert report["receiverSignedReceiptVerified"]
+    assert not report["localReceiptCheckpointWritten"]
+    assert not report["auditorRequestAttempted"]
+    resume = {key: value for key, value in args.items() if key != "offer"}
+    pair = {"offer": args["offer"], "receipt": receipt}
+    for bad in (
+        {},
+        {**pair, "receipt": {**receipt, "signature": "0" * 128}},
+        {**pair, "extra": True},
+    ):
+        report = transport.resume_readback419(checkpoint=bad, **resume)
+        assert not report["auditorRequestAttempted"]
+        assert not report["receiverRequestAttempted"]
+    monkeypatch.setattr(transport, "_clock", lambda: NOW + 31_000)
+    report = transport.resume_readback419(checkpoint=pair, **resume)
+    assert not report["auditorRequestAttempted"]
+    assert calls == ["POST"]
