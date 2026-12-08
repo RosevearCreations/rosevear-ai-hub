@@ -11,6 +11,7 @@ import http.client
 import json
 import ssl
 import time
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
@@ -104,6 +105,81 @@ def _receipt(signed: Any, offer: Any, expected: dict[str, Any]) -> dict[str, Any
     return p
 
 
+def _audit419(result, offer, signed, auditor, expected):
+    # An auditor sees only identifiers, not a source-supplied receipt.
+    p = signed["payload"]
+    query = urlencode({"receipt_id": p["receiptId"], "challenge": expected["challenge"]})
+    result["auditorRequestAttempted"] = True
+    read = _request(auditor, "GET", AUDIT_PATH + "?" + query, None)
+    if type(read) is not dict or set(read) != {"readback"}:
+        raise ValueError("DEDICATED_READBACK_REQUIRED")
+    bundle = {"offer": offer, "receipt": signed, "readback": read["readback"]}
+    expected["now_ms"] = _clock()
+    review = contract.review_bundle416(bundle, **expected)
+    if not review["signedCustodyClaimsCorrelated"]:
+        raise ValueError("INDEPENDENT_SIGNED_READBACK_INVALID")
+    return {
+        **result,
+        "state": "PINNED_PEERS_SIGNED_CUSTODY_CLAIMS_FIELD_HOLD",
+        "signedCustodyClaimsCorrelated": True,
+        "bundleDigest": review["bundleDigest"],
+        "bundle": bundle,
+        "reason": "PROVIDER_ADMISSION_AND_INDEPENDENT_COMMITTED_READBACK_REQUIRED",
+    }
+
+
+def resume_readback419(
+    *,
+    checkpoint: Any,
+    receiver: PeerEnrollment348,
+    auditor: PeerEnrollment348,
+    enrollment: dict[str, Any],
+    registry: Registry347,
+    handoff_sha: str,
+    challenge: str,
+) -> dict[str, Any]:
+    """Readback only, using a freshly revalidated signed receipt, never POST."""
+    result = {
+        "state": "HOLD",
+        "receiverRequestAttempted": False,
+        "receiverSignedReceiptVerified": False,
+        "auditorRequestAttempted": False,
+        "signedCustodyClaimsCorrelated": False,
+        "providerBackedIdentityIndependentlyVerified": False,
+        "independentReceiverCustodyVerified": False,
+        "durableReplayLedgerVerified": False,
+        "operationalFieldAcknowledgementVerified": False,
+        "originalHostRecoveryAccepted": False,
+        "automaticRecoveryAuthorized": False,
+    }
+    try:
+        if not (
+            _on_original_host352()
+            and _approved_peer(receiver, enrollment, contract.RECEIVER)
+            and _approved_peer(auditor, enrollment, contract.AUDITOR)
+            and (receiver.hostname, receiver.port) != (auditor.hostname, auditor.port)
+            and receiver.server_cert_pin != auditor.server_cert_pin
+            and type(checkpoint) is dict
+            and set(checkpoint) == {"offer", "receipt"}
+        ):
+            raise ValueError("DEDICATED_OWNER_APPROVED_CHECKPOINT_REQUIRED")
+        offer, signed = checkpoint["offer"], checkpoint["receipt"]
+        expected = {
+            "registry": registry,
+            "handoff_sha": handoff_sha,
+            "manifest_sha": _digest(enrollment["payload"]),
+            "challenge": challenge,
+            "now_ms": _clock(),
+        }
+        contract.verify_offer416(offer, **expected)
+        p = _receipt(signed, offer, expected)
+        result["receiverSignedReceiptVerified"] = True
+        result["receiptId"] = p["receiptId"]
+        return _audit419(result, offer, signed, auditor, expected)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
+        return {**result, "reason": "READBACK_ONLY_HOLD_NO_RESUBMISSION"}
+
+
 def deliver_field418(
     *,
     offer: Any,
@@ -113,6 +189,7 @@ def deliver_field418(
     registry: Registry347,
     handoff_sha: str,
     challenge: str,
+    receipt_checkpoint: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """One explicit offer, then a separate authenticated auditor GET.
 
@@ -124,6 +201,7 @@ def deliver_field418(
         "state": "HOLD",
         "receiverRequestAttempted": False,
         "receiverSignedReceiptVerified": False,
+        "localReceiptCheckpointWritten": False,
         "auditorRequestAttempted": False,
         "signedCustodyClaimsCorrelated": False,
         "providerBackedIdentityIndependentlyVerified": False,
@@ -162,26 +240,10 @@ def deliver_field418(
         p = _receipt(signed, offer, expected)
         result["receiverSignedReceiptVerified"] = True
         result["receiptId"] = p["receiptId"]
-        # The auditor receives identifiers only, never the source's copy of the
-        # committed receipt. It must independently retrieve the receiver record.
-        query = urlencode({"receipt_id": p["receiptId"], "challenge": challenge})
-        result["auditorRequestAttempted"] = True
-        read = _request(auditor, "GET", AUDIT_PATH + "?" + query, None)
-        if type(read) is not dict or set(read) != {"readback"}:
-            raise ValueError("DEDICATED_READBACK_REQUIRED")
-        bundle = {"offer": offer, "receipt": signed, "readback": read["readback"]}
-        expected["now_ms"] = _clock()
-        review = contract.review_bundle416(bundle, **expected)
-        if not review["signedCustodyClaimsCorrelated"]:
-            raise ValueError("INDEPENDENT_SIGNED_READBACK_INVALID")
-        return {
-            **result,
-            "state": "PINNED_PEERS_SIGNED_CUSTODY_CLAIMS_FIELD_HOLD",
-            "signedCustodyClaimsCorrelated": True,
-            "bundleDigest": review["bundleDigest"],
-            "bundle": bundle,
-            "reason": "PROVIDER_ADMISSION_AND_INDEPENDENT_COMMITTED_READBACK_REQUIRED",
-        }
+        if receipt_checkpoint is not None:
+            receipt_checkpoint({"offer": offer, "receipt": signed})
+            result["localReceiptCheckpointWritten"] = True
+        return _audit419(result, offer, signed, auditor, expected)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
         return {
             **result,
