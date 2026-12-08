@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import hub_cutover420 as cutover
+
 sys.path.pop(0)
 
 
