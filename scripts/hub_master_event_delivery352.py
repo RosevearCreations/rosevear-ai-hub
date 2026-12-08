@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from rosevear_ai_hub.field_evidence416 import review_bundle416
-from rosevear_ai_hub.field_transport418 import deliver_field418
+from rosevear_ai_hub.field_transport418 import deliver_field418, resume_readback419
 from rosevear_ai_hub.master_bus351 import MasterEventBus351
 from rosevear_ai_hub.master_registry352 import load_master_registry352
 from rosevear_ai_hub.master_shell349 import ORIGINAL_HOST, load_local_manifest349
@@ -45,7 +45,9 @@ def main() -> int:
     mode.add_argument("--review-field-handoff", help="Independently reviewed Build414 SHA-256")
     mode.add_argument("--review-field-custody-bundle", type=Path)
     mode.add_argument("--deliver-field-offer", type=Path, help="One independently approved signed offer")
+    mode.add_argument("--resume-field-readback", type=Path, help="Verified receipt checkpoint")
     parser.add_argument("--field-result-file", type=Path, help="New private local result file")
+    parser.add_argument("--field-receipt-checkpoint", type=Path, help="New private receipt file")
     parser.add_argument("--expected-handoff-digest")
     parser.add_argument("--expected-receiver-challenge")
     parser.add_argument("--message-id", help="SHA-256 event ID for operator-ack")
@@ -103,8 +105,11 @@ def main() -> int:
         except (OSError, ValueError, TypeError):
             print("HOLD_FIELD_CUSTODY_BUNDLE_UNAVAILABLE")
         return 2  # Offline signed claims cannot establish live custody or field acceptance.
-    if args.deliver_field_offer is not None:
-        path, output = args.deliver_field_offer, args.field_result_file
+    if args.deliver_field_offer is not None or args.resume_field_readback is not None:
+        resuming = args.resume_field_readback is not None
+        path = args.resume_field_readback if resuming else args.deliver_field_offer
+        output = args.field_result_file
+        checkpoint_path = args.field_receipt_checkpoint
         tls = [os.environ.get(k) for k in (
             "ROSEVEAR_QL461_TLS_CA", "ROSEVEAR_QL461_TLS_CERT", "ROSEVEAR_QL461_TLS_KEY",
         )]
@@ -112,14 +117,15 @@ def main() -> int:
             print("HOLD_FIELD_TRANSPORT_CONFIGURATION_REQUIRED")
             return 2
         try:
+            limit = 16384 if resuming else 8192
             if (
-                not path.is_file() or path.is_symlink() or path.stat().st_size > 8192
+                not path.is_file() or path.is_symlink() or path.stat().st_size > limit
                 or output.exists() or output.is_symlink() or not output.parent.is_dir()
             ):
                 raise ValueError("FIELD_INPUT_OR_NEW_OUTPUT_REQUIRED")
             with path.open("rb") as stream:
-                raw = stream.read(8193)
-            if len(raw) > 8192:
+                raw = stream.read(limit + 1)
+            if len(raw) > limit:
                 raise ValueError("FIELD_OFFER_SIZE")
             offer = json.loads(raw)
             cert = Path(tls[1]).read_text(encoding="ascii")
@@ -142,12 +148,32 @@ def main() -> int:
             # Reserve a new local result before sending. Even an interrupted
             # attempt requires reconciliation, not automatic repeat admission.
             with output.open("x", encoding="utf-8") as stream:
-                report = deliver_field418(
-                    offer=offer, receiver=receiver, auditor=auditor,
-                    enrollment=enrollment, registry=registry,
-                    handoff_sha=args.expected_handoff_digest,
-                    challenge=args.expected_receiver_challenge,
-                )
+                common = {
+                    "receiver": receiver, "auditor": auditor,
+                    "enrollment": enrollment, "registry": registry,
+                    "handoff_sha": args.expected_handoff_digest,
+                    "challenge": args.expected_receiver_challenge,
+                }
+                if resuming:
+                    report = resume_readback419(checkpoint=offer, **common)
+                else:
+                    if (
+                        checkpoint_path is None or checkpoint_path.exists()
+                        or checkpoint_path.is_symlink() or not checkpoint_path.parent.is_dir()
+                        or checkpoint_path.resolve() == output.resolve()
+                    ):
+                        raise ValueError("NEW_PRIVATE_CHECKPOINT_REQUIRED")
+                    # Reserve before POST; keep the receipt in a separate file
+                    # even if the subsequent auditor request or process fails.
+                    with checkpoint_path.open("x", encoding="utf-8") as receipt_stream:
+                        def save_receipt(pair):
+                            json.dump(pair, receipt_stream, sort_keys=True)
+                            receipt_stream.flush()
+                            os.fsync(receipt_stream.fileno())
+
+                        report = deliver_field418(
+                            offer=offer, receipt_checkpoint=save_receipt, **common,
+                        )
                 json.dump(report, stream, sort_keys=True)
                 stream.flush()
                 os.fsync(stream.fileno())
