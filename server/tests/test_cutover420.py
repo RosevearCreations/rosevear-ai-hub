@@ -25,8 +25,7 @@ def fixture(path):
 def migrate(path):
     with closing(sqlite3.connect(path)) as db:
         db.executescript(
-            "UPDATE alembic_version SET version_num='0040';"
-            "CREATE TABLE added (value TEXT);"
+            "UPDATE alembic_version SET version_num='0040';CREATE TABLE added (value TEXT);"
         )
         db.commit()
 
