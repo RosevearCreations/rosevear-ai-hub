@@ -41,7 +41,21 @@ function Get-HubBootArgumentDiagnostic407 {
 # are never normalized. Exact command identity remains a separate flag.
 function Test-HubKnownBootSwitchCase421 {
     param([AllowEmptyString()][string]$Actual,[AllowEmptyString()][string]$Expected)
-    $pattern='^(-WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File )"([^"\r\n]+)"( -Run)
+    $pattern='\A(-WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File )"([^"\r\n]+)"( -Run)\z'
+    $options=[Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant
+    $a=[regex]::Match($Actual,$pattern,$options)
+    $e=[regex]::Match($Expected,$pattern)
+    if (-not $a.Success -or -not $e.Success) { return $false }
+    if ($a.Groups[2].Value -cne $e.Groups[2].Value) { return $false }
+    if ($e.Groups[2].Value -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    foreach ($i in @(1,3)) {
+        if ($a.Groups[$i].Value -cmatch '[^\x00-\x7F]') { return $false }
+        if (-not [string]::Equals($a.Groups[$i].Value,$e.Groups[$i].Value,[StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $true
+}
+
+function Test-HubUnattendedTaskIdentity357 {
     [CmdletBinding()]
     param(
         [AllowNull()][object]$Task,
