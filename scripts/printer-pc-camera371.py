@@ -12,6 +12,7 @@ import argparse
 import html
 import secrets
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -20,6 +21,7 @@ PORT = 8766
 
 def serve(camera_ids: tuple[int, ...]) -> None:
     token = secrets.token_urlsafe(24)
+    capture_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, _format: str, *_args: object) -> None:
@@ -32,7 +34,7 @@ def serve(camera_ids: tuple[int, ...]) -> None:
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(data)
 
@@ -50,6 +52,9 @@ def serve(camera_ids: tuple[int, ...]) -> None:
                 self.send_bytes(404, "text/plain; charset=utf-8", b"Camera not enabled.")
                 return
             if request.path == "/frame":
+                if not capture_lock.acquire(blocking=False):
+                    self.send_bytes(503, "text/plain; charset=utf-8", b"Camera viewer busy. Retry locally.")
+                    return
                 try:
                     import cv2  # Optional local-only dependency, no cloud or network stream.
 
@@ -69,6 +74,8 @@ def serve(camera_ids: tuple[int, ...]) -> None:
                         503, "text/plain; charset=utf-8",
                         b"Camera unavailable. Check OpenCV, camera index, and driver ownership.",
                     )
+                finally:
+                    capture_lock.release()
                 return
             if request.path != "/view":
                 self.send_bytes(404, "text/plain; charset=utf-8", b"Not found.")
