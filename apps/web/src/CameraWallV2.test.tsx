@@ -195,7 +195,7 @@ test("Build 427 owner explicitly selects a distinct workshop pair and does not r
     transport={transport} userId={1} allowCompare workshopOwner />);
   expect(document.querySelectorAll("iframe")).toHaveLength(1);
   rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard()}
-    transport={transport} userId={2} allowCompare />);
+    transport={transport} userId={1} allowCompare />);
   await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(0));
   expect(screen.queryByRole("region", { name: "Workshop print observation setup" })).not.toBeInTheDocument();
 });
