@@ -291,3 +291,63 @@ def test_fleet423_signed_diagnostics_expiry_and_version(tmp_path, monkeypatch):
         expired = report370(db, now + 61000)
         assert expired["printerHost423"] is None
         assert expired["printerVersion423"] == "UNKNOWN"
+
+def test_print426_signed_job_metrics_and_expiry(tmp_path, monkeypatch):
+    client, sessions, private = prepared(tmp_path, monkeypatch)
+    now = int(time.time() * 1000)
+    device = {
+        "kind": "octoprint",
+        "device_id": "octoprint-local",
+        "label": "Local OctoPrint printer",
+        "presence": "reported_printing",
+        "proof": "octoprint_loopback",
+        "progress_percent": 42.0,
+        "nozzle_c": 205.0,
+        "bed_c": 60.0,
+        "print_job426": {
+            "state": "printing",
+            "file_reference": "a" * 64,
+            "elapsed_seconds": 120,
+            "remaining_seconds": 360,
+        },
+    }
+    url = "/api/v1/workshop-gateway-370/receipt"
+    packet = signed(private, observed=now, devices=[device])
+    forged = json.loads(json.dumps(packet))
+    forged["payload"]["devices"][0]["print_job426"]["remaining_seconds"] = 10
+    assert client.post(url, json=forged).status_code == 403
+    assert client.post(url, json=packet).status_code == 202
+    with sessions() as db:
+        assert report370(db, now)["devices"][0]["print_job426"]["remaining_seconds"] == 360
+        assert report370(db, now + 61000)["devices"] == []
+    device["presence"] = "reported_idle"
+    device["print_job426"]["state"] = "idle"
+    assert client.post(url, json=signed(private, nonce="b" * 32, devices=[device])).status_code == 403
+    device["kind"] = "serial"
+    assert client.post(url, json=signed(private, nonce="c" * 32, devices=[device])).status_code == 403
+
+
+def test_print426_collector_does_not_call_unknown_idle():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).parents[2] / "scripts" / "printer-pc-collector370.py"
+    spec = importlib.util.spec_from_file_location("printer_pc_426", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    job = {
+        "state": "Printing",
+        "job": {"file": {"name": "private.gcode", "origin": "local", "size": 50, "date": 1}},
+        "progress": {"printTime": 60, "printTimeLeft": 120},
+    }
+    printer = {"state": {"flags": {"printing": True, "paused": False}}}
+    result = module.octoprint_job426(job, printer, "fixture-key")
+    assert result["state"] == "printing"
+    assert result["elapsed_seconds"] == 60
+    assert result["remaining_seconds"] == 120
+    assert len(result["file_reference"]) == 64
+    assert "private.gcode" not in json.dumps(result)
+    assert module.octoprint_job426(job, {}, "fixture-key")["state"] == "unknown"
+    printer["state"]["flags"]["paused"] = True
+    assert module.octoprint_job426(job, printer, "fixture-key")["state"] == "unknown"
