@@ -7,6 +7,7 @@ import {
 } from "./api";
 import { assessPrivatePlayback, cameraBinding } from "./cameraPlaybackReview";
 import { cameraWallHealthReview } from "./cameraWallHealthReview";
+import { PrintObservation427 } from "./PrintObservation427";
 
 const defaults: CameraWallPreferences = { favorite_camera_ids: [], compact: false, revision: 0 };
 const healthNames: Record<string, string> = {
@@ -23,12 +24,13 @@ export function cameraRoom(camera: CameraRecord, annotations: DeviceRegistryAnno
 
 type PreviewSelection = { id: number; binding: string; userId: number };
 
-export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompare = false }: {
+export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompare = false, workshopOwner = false }: {
   cameras: CameraRecord[];
   dashboard: CameraDashboard | null;
   transport: Go2RTCStatus | null;
   userId: number;
   allowCompare?: boolean;
+  workshopOwner?: boolean;
 }) {
   const [annotations, setAnnotations] = useState<DeviceRegistryAnnotation[]>([]);
   const [roomsVerified, setRoomsVerified] = useState(false);
@@ -43,6 +45,8 @@ export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompa
   const [primary, setPrimary] = useState<PreviewSelection | null>(null);
   const [comparison, setComparison] = useState<PreviewSelection | null>(null);
   const [clock, setClock] = useState(Date.now);
+  const [nozzle, setNozzle] = useState<PreviewSelection | null>(null);
+  const [overview, setOverview] = useState<PreviewSelection | null>(null);
   const stopPreviews = useCallback(() => { setPrimary(null); setComparison(null); }, []);
   const activeId = primary?.id ?? null;
 
@@ -66,6 +70,8 @@ export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompa
     setFavoriteOnly(false);
     setAttentionOnly(false);
     setFollowUps([]);
+    setNozzle(null);
+    setOverview(null);
     void getDeviceRegistryReviews(controller.signal).then((result) => {
       if (!controller.signal.aborted) {
         setAnnotations(result.annotations);
@@ -126,6 +132,38 @@ export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompa
     else if (comparison && !secondaryReady) setComparison(null);
   }, [primary, comparison, activeReady, secondaryReady, stopPreviews]);
 
+  // Session mappings require an exact current camera binding and owner account.
+  // They never enroll a camera, edit a device or survive an account change.
+  function selectedCamera(selection: PreviewSelection | null) {
+    return workshopOwner && selection?.userId === userId
+      ? cameras.find(c => c.id === selection.id && cameraBinding(c) === selection.binding)
+      : undefined;
+  }
+  const nozzleCamera = selectedCamera(nozzle);
+  const overviewCamera = selectedCamera(overview);
+  const pairReady = !!nozzleCamera && !!overviewCamera && nozzleCamera.id !== overviewCamera.id &&
+    allowCompare && !document.hidden && [nozzleCamera, overviewCamera].every(c =>
+      assessPrivatePlayback(c, healthById.get(c.id), safeTransport, window.location.hostname,
+        dashboard?.stale_after_seconds ?? 300, clock).ready);
+  const printPairActive = workshopOwner && activeReady && secondaryReady &&
+    activeId === nozzleCamera?.id && comparison?.id === overviewCamera?.id;
+  function chooseWorkshopCamera(id: string, kind: "nozzle" | "overview") {
+    stopPreviews();
+    const c = cameras.find(item => String(item.id) === id && item.enabled);
+    const selection = c && workshopOwner ? { id: c.id, binding: cameraBinding(c), userId } : null;
+    if (kind === "nozzle") setNozzle(selection);
+    else setOverview(selection);
+  }
+  function startWorkshopPair() {
+    if (!pairReady || !nozzle || !overview || !workshopOwner) return;
+    setClock(Date.now());
+    setPrimary(nozzle);
+    setComparison(overview);
+  }
+  useEffect(() => {
+    if (!workshopOwner) { setNozzle(null); setOverview(null); }
+  }, [workshopOwner]);
+
   function selectPrimary(camera: CameraRecord) {
     if (camera.id === activeId) { stopPreviews(); return; }
     setClock(Date.now());
@@ -181,6 +219,30 @@ export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompa
         </ol>
       </details>
     </header>
+    {workshopOwner && <section className="panel" aria-label="Workshop print observation setup">
+      <h3>Workshop print observation</h3>
+      <p>Assign the registered nozzle and overview cameras for this session. Verify the physical views
+        yourself. Only existing private local playback is used; no USB feeds are automatically enrolled.</p>
+      <label>Nozzle camera
+        <select value={nozzleCamera ? String(nozzleCamera.id) : ""} onChange={e => chooseWorkshopCamera(e.target.value, "nozzle")}>
+          <option value="">Choose a registered camera</option>
+          {cameras.filter(c => c.enabled && c.id !== overviewCamera?.id).map(c =>
+            <option key={c.id} value={c.id}>{c.display_name}</option>)}
+        </select>
+      </label>
+      <label>Overview camera
+        <select value={overviewCamera ? String(overviewCamera.id) : ""} onChange={e => chooseWorkshopCamera(e.target.value, "overview")}>
+          <option value="">Choose a registered camera</option>
+          {cameras.filter(c => c.enabled && c.id !== nozzleCamera?.id).map(c =>
+            <option key={c.id} value={c.id}>{c.display_name}</option>)}
+        </select>
+      </label>
+      <button type="button" disabled={!pairReady || printPairActive} onClick={startWorkshopPair}>Start workshop pair</button>
+      <button type="button" onClick={() => { stopPreviews(); setNozzle(null); setOverview(null); }}>Clear workshop assignment</button>
+      <p>{pairReady ? "Both private previews eligible; moving video unverified." :
+        "Select two distinct registered cameras with current private playback evidence."}</p>
+      {printPairActive && <PrintObservation427 key={userId} />}
+    </section>}
     <div className="camera-wall-controls">
       <label>Room or site
         <select value={roomFilter} onChange={(e) => { setRoomFilter(e.target.value); stopPreviews(); }}>
@@ -251,12 +313,12 @@ export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompa
       </div>
     </section>)}
     {activeReady && activePlayback?.viewerUrl && active ? <section className="camera-wall-focus" aria-label="Selected large private playback">
-      <div><h3>{active.display_name} — selected private view</h3><button type="button" onClick={() => stopPreviews()}>Stop large preview</button></div>
+      <div><h3>{active.display_name} — {printPairActive ? "nozzle observation" : "selected private view"}</h3><button type="button" onClick={() => stopPreviews()}>Stop large preview</button></div>
       <iframe key={active.id} title={`${active.display_name} live view`} src={activePlayback.viewerUrl}
         loading="lazy" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
         onError={() => { stopPreviews(); setNotice("Private playback did not load. Check browser certificate and local transport; no address was displayed."); }} />
       {secondaryReady && secondaryPlayback?.viewerUrl && secondary && <div>
-        <h3>{secondary.display_name} — comparison</h3>
+        <h3>{secondary.display_name} — {printPairActive ? "overview observation" : "comparison"}</h3>
         <button type="button" onClick={() => setComparison(null)}>Stop comparison preview</button>
         <iframe key={secondary.id} title={`${secondary.display_name} comparison view`} src={secondaryPlayback.viewerUrl}
           loading="lazy" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
