@@ -259,3 +259,35 @@ def test_build405_current_enrollment_expiry_and_resumed_observation(tmp_path, mo
         row.received_at = datetime.now(UTC)
         db.commit()
         assert report370(db, now + 10000)["sourceIsLive"] is False
+
+
+def test_fleet423_signed_diagnostics_expiry_and_version(tmp_path, monkeypatch):
+    client, sessions, private = prepared(tmp_path, monkeypatch)
+    url = "/api/v1/workshop-gateway-370"
+    now = int(time.time() * 1000)
+    packet = signed(private, observed=now)
+    packet["payload"]["host_diagnostics423"] = {
+        "collector_sha256": "a" * 64,
+        "disk_free_percent": 30,
+        "memory_used_percent": 75,
+        "boot_at_ms": now - 100000,
+        "print_spooler": "running",
+    }
+    payload = Payload370.model_validate(packet["payload"])
+    packet["signature"] = private.sign(canonical370(payload)).hex()
+    forged = json.loads(json.dumps(packet))
+    forged["payload"]["host_diagnostics423"]["disk_free_percent"] = 99
+    assert client.post(url + "/receipt", json=forged).status_code == 403
+    assert client.post(url + "/receipt", json=packet).status_code == 202
+    assert client.post(url + "/receipt", json=packet).status_code == 409
+    monkeypatch.setenv("ROSEVEAR_WORKSHOP423_EXPECTED_COLLECTOR_SHA256", "a" * 64)
+    with sessions() as db:
+        report = report370(db, now)
+        assert report["printerHost423"]["disk_free_percent"] == 30
+        assert report["printerVersion423"] == "MATCH"
+        assert report["originalHost423"]["independentlyAuthenticated"] is False
+        monkeypatch.setenv("ROSEVEAR_WORKSHOP423_EXPECTED_COLLECTOR_SHA256", "b" * 64)
+        assert report370(db, now)["printerVersion423"] == "DRIFT"
+        expired = report370(db, now + 61000)
+        assert expired["printerHost423"] is None
+        assert expired["printerVersion423"] == "UNKNOWN"
