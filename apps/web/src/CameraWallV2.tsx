@@ -161,8 +161,12 @@ export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompa
     setComparison(overview);
   }
   useEffect(() => {
-    if (!workshopOwner) { setNozzle(null); setOverview(null); }
-  }, [workshopOwner]);
+    if (!workshopOwner && (nozzle || overview)) {
+      stopPreviews();
+      setNozzle(null);
+      setOverview(null);
+    }
+  }, [workshopOwner, nozzle, overview, stopPreviews]);
 
   function selectPrimary(camera: CameraRecord) {
     if (camera.id === activeId) { stopPreviews(); return; }
