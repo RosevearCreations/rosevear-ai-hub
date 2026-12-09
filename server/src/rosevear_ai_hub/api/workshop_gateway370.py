@@ -9,12 +9,14 @@ import hashlib
 import hmac
 import json
 import os
+import platform
 import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
+import psutil
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -26,6 +28,7 @@ from sqlalchemy.orm import Session
 from rosevear_ai_hub.audit import record_audit_event
 from rosevear_ai_hub.auth import require_roles
 from rosevear_ai_hub.database import get_session
+from rosevear_ai_hub.master_shell349 import ORIGINAL_HOST
 from rosevear_ai_hub.models import User, WorkshopGatewayReceipt370
 
 router = APIRouter(prefix="/api/v1/workshop-gateway-370", tags=["workshop-gateway"])
@@ -59,6 +62,17 @@ class Device370(BaseModel):
         return value
 
 
+class HostDiagnostics423(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    collector_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    disk_free_percent: int | None = Field(ge=0, le=100)
+    memory_used_percent: int | None = Field(ge=0, le=100)
+    boot_at_ms: int | None = Field(gt=0)
+    print_spooler: Literal[
+        "unknown", "running", "stopped", "paused", "start_pending", "stop_pending"
+    ]
+
+
 class Payload370(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema: Literal["rosevear.hub.workshop-gateway.v370"]
@@ -70,6 +84,7 @@ class Payload370(BaseModel):
     commands_sent: Literal[0] = 0
     physical_devices_verified: Literal[False] = False
     devices: list[Device370] = Field(max_length=48)
+    host_diagnostics423: HostDiagnostics423 | None = None
 
 
 class Envelope370(BaseModel):
@@ -116,6 +131,13 @@ def validate370(envelope: Envelope370, now_ms: int) -> Payload370:
         and payload.observed_at_ms < payload.expires_at_ms <= now_ms + 90000
     ):
         raise ValueError("HOLD_WORKSHOP370_STALE_OR_FUTURE")
+    diagnostics = payload.host_diagnostics423
+    if (
+        diagnostics is not None
+        and diagnostics.boot_at_ms is not None
+        and diagnostics.boot_at_ms > payload.observed_at_ms
+    ):
+        raise ValueError("HOLD_FLEET423_BOOT_AFTER_OBSERVATION")
     if len(canonical370(payload)) > 13000:
         raise ValueError("HOLD_WORKSHOP370_OVERSIZED_RECEIPT")
     if len({(x.kind, x.device_id) for x in payload.devices}) != len(payload.devices):
@@ -162,6 +184,27 @@ def validate370(envelope: Envelope370, now_ms: int) -> Payload370:
     return payload
 
 
+def original_diagnostics423() -> dict[str, object]:
+    result: dict[str, object] = {
+        "state": "UNAVAILABLE",
+        "diskFreePercent": None,
+        "memoryUsedPercent": None,
+        "bootAtMs": None,
+        "independentlyAuthenticated": False,
+    }
+    if os.name != "nt" or platform.node().upper() != ORIGINAL_HOST:
+        return result
+    try:
+        disk = psutil.disk_usage(str(Path.home()))
+        result["diskFreePercent"] = int(100 - disk.percent)
+        result["memoryUsedPercent"] = int(psutil.virtual_memory().percent)
+        result["bootAtMs"] = int(psutil.boot_time() * 1000)
+        result["state"] = "LOCAL_READ_ONLY"
+    except (OSError, ValueError, psutil.Error):
+        pass
+    return result
+
+
 def report370(db: Session, now_ms: int) -> dict[str, object]:
     collector = os.environ.get("ROSEVEAR_WORKSHOP370_COLLECTOR_ID", "")
     base: dict[str, object] = {
@@ -171,6 +214,9 @@ def report370(db: Session, now_ms: int) -> dict[str, object]:
         "sourceReverified405": False,
         "observationContinuity405": "NO_CURRENT_OBSERVATION",
         "observedGapSeconds405": None,
+        "originalHost423": original_diagnostics423(),
+        "printerHost423": None,
+        "printerVersion423": "UNKNOWN",
     }
     rows = []
     if collector:
@@ -199,6 +245,7 @@ def report370(db: Session, now_ms: int) -> dict[str, object]:
         and now_ms <= latest.expires_at_ms
     )
     devices = []
+    diagnostics = None
     try:
         payload = Payload370.model_validate_json(latest.payload_json)
         if (
@@ -210,6 +257,7 @@ def report370(db: Session, now_ms: int) -> dict[str, object]:
             fresh = False
         elif fresh:
             devices = payload.model_dump(mode="json", exclude_unset=True)["devices"]
+            diagnostics = payload.host_diagnostics423
     except (ValueError, TypeError):
         fresh = False
     gap = None
@@ -224,8 +272,16 @@ def report370(db: Session, now_ms: int) -> dict[str, object]:
                 if latest.observed_at_ms > previous.expires_at_ms
                 else "CURRENT_OBSERVATION"
             )
+    expected = os.environ.get("ROSEVEAR_WORKSHOP423_EXPECTED_COLLECTOR_SHA256", "")
+    version = "UNKNOWN"
+    if fresh and diagnostics is not None and re.fullmatch(r"[a-f0-9]{64}", expected):
+        version = (
+            "MATCH" if hmac.compare_digest(expected, diagnostics.collector_sha256) else "DRIFT"
+        )
     return {
         **base,
+        "printerHost423": diagnostics.model_dump() if fresh and diagnostics else None,
+        "printerVersion423": version,
         "state": "SOURCE_RECEIVED" if fresh else "HOLD_STALE_REPORT",
         "sourceIsLive": fresh,
         "observationContinuity405": continuity,

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import ssl
 import sys
 import time
@@ -230,6 +231,34 @@ def payload(collector_id: str, now_ms: int, include_usb: bool = False) -> dict[s
     }
 
 
+def host_diagnostics423() -> dict[str, object]:
+    """Bounded aggregate diagnostics, with no process names or paths in payload."""
+    result: dict[str, object] = {
+        "collector_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "disk_free_percent": None, "memory_used_percent": None,
+        "boot_at_ms": None, "print_spooler": "unknown",
+    }
+    try:
+        disk = shutil.disk_usage(Path.home())
+        result["disk_free_percent"] = int(100 * disk.free / disk.total)
+    except (OSError, ZeroDivisionError):
+        pass
+    try:
+        import psutil
+
+        result["memory_used_percent"] = int(psutil.virtual_memory().percent)
+        result["boot_at_ms"] = int(psutil.boot_time() * 1000)
+        try:
+            state = psutil.win_service_get("Spooler").status()
+            if state in ("running", "stopped", "paused", "start_pending", "stop_pending"):
+                result["print_spooler"] = state
+        except (psutil.Error, OSError, AttributeError):
+            pass
+    except (ImportError, OSError, AttributeError):
+        pass
+    return result
+
+
 def canonical(value: dict[str, object]) -> bytes:
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
@@ -314,6 +343,7 @@ def main() -> int:
     parser.add_argument("--push-url")
     parser.add_argument("--ca-file", type=Path)
     parser.add_argument("--include-usb", action="store_true", help="Read hashed Windows USB PnP registry identities")
+    parser.add_argument("--include-host-diagnostics", action="store_true")
     args = parser.parse_args()
     if args.init_key:
         create_key(args.init_key)
@@ -324,7 +354,10 @@ def main() -> int:
         raise ValueError("--key is required.")
     if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", args.collector_id):
         raise ValueError("Invalid collector ID.")
-    envelope = sign(payload(args.collector_id, int(time.time() * 1000), args.include_usb), args.key)
+    observation = payload(args.collector_id, int(time.time() * 1000), args.include_usb)
+    if args.include_host_diagnostics:
+        observation["host_diagnostics423"] = host_diagnostics423()
+    envelope = sign(observation, args.key)
     if args.push_url:
         if args.ca_file is None:
             raise ValueError("--ca-file required for authenticated HTTPS delivery.")
