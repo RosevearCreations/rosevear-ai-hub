@@ -66,6 +66,26 @@ if ($caseOnly407.identityVerified -or $caseOnly407.representationDifferenceAutho
     $caseOnly407.reasonCodes -notcontains 'ARGUMENTS_MISMATCH') {
     throw 'CASE_ONLY_DIAGNOSTIC_WEAKENED_IDENTITY'
 }
+# Build421: only the fixed PowerShell switches may differ by ASCII case.
+$switchCase421='-windowstyle hidden -noprofile -noninteractive -executionpolicy bypass -file "' + $worker + '" -run'
+$fixture.Actions=@(New-ScheduledTaskAction -Execute $psExe -Argument $switchCase421)
+$known421=Test-HubUnattendedTaskIdentity357 -Task $fixture -TriggerKind Time -ExpectedExecutable $psExe -ExpectedArguments $argsExpected -ExpectedUserId $expectedUser
+if (-not $known421.identityVerified -or -not $known421.knownPowerShellSwitchCaseEquivalent421 -or $known421.checks.argumentsExact) {
+    throw 'KNOWN_SWITCH_CASE421_REJECTED'
+}
+foreach ($bad421 in @(
+    ($switchCase421 + ' -UnexpectedArgument'),
+    ($switchCase421.Replace(' -run',' -checkonly')),
+    ($switchCase421.Replace($worker,$worker.ToUpperInvariant())),
+    ($switchCase421.Replace(' -file ','  -file ')),
+    ($switchCase421 + [char]10)
+)) {
+    $fixture.Actions=@(New-ScheduledTaskAction -Execute $psExe -Argument $bad421)
+    $refusal421=Test-HubUnattendedTaskIdentity357 -Task $fixture -TriggerKind Time -ExpectedExecutable $psExe -ExpectedArguments $argsExpected -ExpectedUserId $expectedUser
+    if ($refusal421.identityVerified -or $refusal421.knownPowerShellSwitchCaseEquivalent421) {
+        throw 'CHANGED_ARGUMENT421_ACCEPTED'
+    }
+}
 Write-Output 'BUILD357_IN_MEMORY_WINDOWS_IDENTITY_FIXTURES_PASSED_NO_TASKS_REGISTERED'
 
 # Build409: actual in-memory Windows task primitives, never a registered task.
