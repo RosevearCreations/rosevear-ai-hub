@@ -42,6 +42,14 @@ Proof = Literal["windows_registry", "octoprint_loopback", "owner_note", "windows
 TEXT = re.compile(r"^[A-Za-z0-9 _.,():/-]{1,96}$")
 
 
+class PrintJob426(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    state: Literal["unknown", "error", "transition", "printing", "paused", "idle"]
+    file_reference: str | None = Field(pattern=r"^[a-f0-9]{64}$")
+    elapsed_seconds: int | None = Field(ge=0, le=31 * 86400)
+    remaining_seconds: int | None = Field(ge=0, le=31 * 86400)
+
+
 class Device370(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Kind
@@ -53,6 +61,7 @@ class Device370(BaseModel):
     progress_percent: float | None = Field(default=None, ge=0, le=100)
     nozzle_c: float | None = Field(default=None, ge=0, le=350)
     bed_c: float | None = Field(default=None, ge=0, le=180)
+    print_job426: PrintJob426 | None = None
 
     @field_validator("device_id", "label")
     @classmethod
@@ -173,6 +182,24 @@ def validate370(envelope: Envelope370, now_ms: int) -> Payload370:
             raise ValueError("HOLD_WORKSHOP371_PORT_WITHOUT_PNP_PROVENANCE")
         if device.kind == "octoprint" and device.proof != "octoprint_loopback":
             raise ValueError("HOLD_WORKSHOP370_BAD_OCTOPRINT_SOURCE")
+        job = device.print_job426
+        if job is not None:
+            expected_presence = {
+                "printing": "reported_printing",
+                "idle": "reported_idle",
+            }.get(job.state, "unverified")
+            if device.kind != "octoprint" or device.presence != expected_presence:
+                raise ValueError("HOLD_PRINT426_PROVENANCE_OR_STATE")
+            if job.state not in ("printing", "paused") and any(
+                value is not None
+                for value in (
+                    job.file_reference,
+                    job.elapsed_seconds,
+                    job.remaining_seconds,
+                    device.progress_percent,
+                )
+            ):
+                raise ValueError("HOLD_PRINT426_INACTIVE_JOB_METRICS")
         if device.kind != "octoprint" and any(
             v is not None for v in (device.progress_percent, device.nozzle_c, device.bed_c)
         ):

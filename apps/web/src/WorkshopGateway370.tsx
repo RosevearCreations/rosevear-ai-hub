@@ -10,6 +10,16 @@ type FleetReport423 = WorkshopGateway370Report & {
   printerVersion423?: string;
 };
 
+type PrintDevice426 = WorkshopGateway370Report["devices"][number] & {
+  print_job426?: { state: string; file_reference: string | null;
+    elapsed_seconds: number | null; remaining_seconds: number | null } | null;
+};
+
+function duration426(seconds: number | null | undefined) {
+  if (seconds == null) return "Unknown";
+  return Math.floor(seconds / 3600) + "h " + Math.floor(seconds % 3600 / 60) + "m";
+}
+
 export function WorkshopGateway370({ role }: { role: AuthRole }) {
   const [report, setReport] = useState<FleetReport423 | null>(null);
   const [error, setError] = useState("");
@@ -71,6 +81,9 @@ export function WorkshopGateway370({ role }: { role: AuthRole }) {
   const printer = fresh ? report?.printerHost423 : null;
   const original = clock >= readAt && clock - readAt <= 90000 ? report?.originalHost423 : null;
   const devices = fresh ? report?.devices ?? [] : [];
+  const print = devices.find(item => item.kind === "octoprint") as PrintDevice426 | undefined;
+  const job = print?.print_job426;
+  const active = job?.state === "printing" || job?.state === "paused";
   const displayState = report?.sourceIsLive && !fresh ? "HOLD_STALE_REPORT" : report?.state;
   const continuity = fresh ? report?.observationContinuity405 : "OBSERVATION_MISSING_OR_EXPIRED";
 
@@ -103,6 +116,22 @@ export function WorkshopGateway370({ role }: { role: AuthRole }) {
         physically verified, safe, printing, or available to another application.
         Laser, 3D printer, scanner, Cricut and cameras remain unverified unless an
         appropriate supported read-only source reports them.</p>
+      <section aria-label="3D printer job monitor" className="panel">
+        <h3>3D printer job monitor</h3>
+        <p role="status">{job ? "Reported job state: " + job.state : "Job state unavailable or expired"}</p>
+        {active && print?.progress_percent != null && <div>
+          <label htmlFor="print-progress426">Reported print progress: {print.progress_percent}%</label>
+          <progress id="print-progress426" max={100} value={print.progress_percent} />
+        </div>}
+        <p>Elapsed: {active ? duration426(job?.elapsed_seconds) : "Unknown"} ·
+          Estimated remaining: {active ? duration426(job?.remaining_seconds) : "Unknown"}</p>
+        <p>Nozzle: {print?.nozzle_c != null ? print.nozzle_c + "°C" : "Unknown"} ·
+          Bed: {print?.bed_c != null ? print.bed_c + "°C" : "Unknown"}</p>
+        {active && job?.file_reference && <p>Private file reference: {job.file_reference.slice(0, 12)}
+          {" "}(same file can be printed again; not a unique print run).</p>}
+        <small>Read-only periodic signed observations. Estimates are supplied by OctoPrint, not a completion guarantee.
+          A missing or expired receipt is unknown, not idle. No printer commands are available.</small>
+      </section>
       <h3>Two-computer resource diagnostics</h3>
       <p>Original Hub: {original?.state === "LOCAL_READ_ONLY"
         ? "local observation (not independently authenticated)" : "local status unavailable"}.
