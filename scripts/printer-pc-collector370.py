@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -158,6 +159,49 @@ def windows_usb_registry_devices() -> list[dict[str, object]]:
     return sorted(rows, key=lambda entry: str(entry["device_id"]))
 
 
+def octoprint_job426(job, printer, key: str) -> dict[str, object]:
+    """Only corroborated status and bounded aggregate job metadata leave the PC."""
+    flags = printer.get("state", {})
+    flags = flags.get("flags", {}) if isinstance(flags, dict) else {}
+    flags = flags if isinstance(flags, dict) else {}
+    state = job.get("state")
+    status = "unknown"
+    if flags.get("error") is True:
+        status = "error"
+    elif flags.get("cancelling") is True or flags.get("pausing") is True:
+        status = "transition"
+    elif state == "Printing" and flags.get("printing") is True and flags.get("paused") is False:
+        status = "printing"
+    elif state == "Paused" and flags.get("paused") is True and flags.get("printing") is False:
+        status = "paused"
+    elif (state == "Operational" and flags.get("operational") is True
+          and flags.get("printing") is False and flags.get("paused") is False):
+        status = "idle"
+    result: dict[str, object] = {"state": status, "file_reference": None,
+                                "elapsed_seconds": None, "remaining_seconds": None}
+    if status not in ("printing", "paused"):
+        return result
+    progress = job.get("progress")
+    if isinstance(progress, dict):
+        for source, target in (("printTime", "elapsed_seconds"),
+                               ("printTimeLeft", "remaining_seconds")):
+            value = progress.get(source)
+            if type(value) is int and 0 <= value <= 31 * 86400:
+                result[target] = value
+    details = job.get("job")
+    file = details.get("file") if isinstance(details, dict) else None
+    if isinstance(file, dict):
+        name = file.get("path") or file.get("name")
+        origin = file.get("origin")
+        size, date = file.get("size"), file.get("date")
+        if (isinstance(name, str) and 0 < len(name) <= 2048
+                and origin in ("local", "sdcard", "printer")
+                and type(size) is int and size >= 0 and type(date) is int and date >= 0):
+            metadata = json.dumps([origin, name, size, date], ensure_ascii=True).encode("ascii")
+            result["file_reference"] = hmac.new(key.encode("utf-8"), metadata, hashlib.sha256).hexdigest()
+    return result
+
+
 def optional_octoprint() -> dict[str, object] | None:
     key = os.environ.get("ROSEVEAR_WORKSHOP370_OCTOPRINT_KEY")
     if not key:
@@ -179,21 +223,19 @@ def optional_octoprint() -> dict[str, object] | None:
         printer = values["printer"]
         if not isinstance(job, dict) or not isinstance(printer, dict):
             return None
-        status = printer.get("state")
-        printing = (
-            isinstance(status, dict) and isinstance(status.get("flags"), dict)
-            and status["flags"].get("printing") is True
-        )
+        detail = octoprint_job426(job, printer, key)
         row: dict[str, object] = {
             "kind": "octoprint", "device_id": "octoprint-local",
             "label": "Local OctoPrint printer",
-            "presence": "reported_printing" if printing else "reported_idle",
-            "proof": "octoprint_loopback",
+            "presence": {"printing": "reported_printing", "idle": "reported_idle"}.get(
+                detail["state"], "unverified"
+            ),
+            "proof": "octoprint_loopback", "print_job426": detail,
         }
         progress = job.get("progress")
-        if isinstance(progress, dict):
+        if detail["state"] in ("printing", "paused") and isinstance(progress, dict):
             amount = progress.get("completion")
-            if isinstance(amount, (int, float)) and 0 <= amount <= 100:
+            if type(amount) in (int, float) and 0 <= amount <= 100:
                 row["progress_percent"] = round(float(amount), 1)
         temperatures = printer.get("temperature")
         if isinstance(temperatures, dict):
@@ -203,7 +245,7 @@ def optional_octoprint() -> dict[str, object] | None:
                 measure = temperatures.get(key_name)
                 if isinstance(measure, dict):
                     actual = measure.get("actual")
-                    if isinstance(actual, (int, float)) and 0 <= actual <= maximum:
+                    if type(actual) in (int, float) and 0 <= actual <= maximum:
                         row[target] = round(float(actual), 1)
         return row
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
