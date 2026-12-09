@@ -260,6 +260,7 @@ def test_build405_current_enrollment_expiry_and_resumed_observation(tmp_path, mo
         db.commit()
         assert report370(db, now + 10000)["sourceIsLive"] is False
 
+
 def test_fleet423_signed_diagnostics_expiry_and_version(tmp_path, monkeypatch):
     client, sessions, private = prepared(tmp_path, monkeypatch)
     url = "/api/v1/workshop-gateway-370"
