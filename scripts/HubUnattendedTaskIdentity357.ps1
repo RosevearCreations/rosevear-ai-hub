@@ -36,6 +36,26 @@ function Get-HubBootArgumentDiagnostic407 {
     return 'SUBSTANTIVE_OR_UNRECOGNIZED_DIFFERENCE'
 }
 
+# Build421: recognize only the fixed PowerShell switches with an unchanged,
+# quoted script path. Arbitrary arguments and file path case differences
+# are never normalized. Exact command identity remains a separate flag.
+function Test-HubKnownBootSwitchCase421 {
+    param([AllowEmptyString()][string]$Actual,[AllowEmptyString()][string]$Expected)
+    $pattern='\A(-WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File )"([^"\r\n]+)"( -Run)\z'
+    $options=[Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant
+    $a=[regex]::Match($Actual,$pattern,$options)
+    $e=[regex]::Match($Expected,$pattern)
+    if (-not $a.Success -or -not $e.Success) { return $false }
+    if (-not [string]::Equals($a.Groups[2].Value,$e.Groups[2].Value,[StringComparison]::Ordinal)) { return $false }
+    if ([IO.Path]::GetFileName($e.Groups[2].Value) -cne 'boot-hub-unattended356.ps1') { return $false }
+    if ($e.Groups[2].Value -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    foreach ($i in @(1,3)) {
+        if ($a.Groups[$i].Value -cmatch '[^\x00-\x7F]') { return $false }
+        if (-not [string]::Equals($a.Groups[$i].Value,$e.Groups[$i].Value,[StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $true
+}
+
 function Test-HubUnattendedTaskIdentity357 {
     [CmdletBinding()]
     param(
@@ -46,6 +66,7 @@ function Test-HubUnattendedTaskIdentity357 {
         [Parameter(Mandatory)][string]$ExpectedUserId
     )
     $argumentDiagnostic407 = 'ACTION_UNAVAILABLE'
+    $knownSwitchCase421=$false
     $fields = [ordered]@{
         taskPresent=$false
         rootTaskPath=$false
@@ -76,6 +97,8 @@ function Test-HubUnattendedTaskIdentity357 {
             } catch { $fields.executableExact=$false }
             $fields.argumentsExact=([string]$actions[0].Arguments -ceq $ExpectedArguments)
             $argumentDiagnostic407=Get-HubBootArgumentDiagnostic407 -Actual ([string]$actions[0].Arguments) -Expected $ExpectedArguments
+            $knownSwitchCase421=($argumentDiagnostic407 -ceq 'CASE_ONLY_DIFFERENCE' -and
+                (Test-HubKnownBootSwitchCase421 -Actual ([string]$actions[0].Arguments) -Expected $ExpectedArguments))
         }
         if ($fields.exactlyOneTrigger) {
             $fields.triggerKindExact=(
@@ -101,7 +124,7 @@ function Test-HubUnattendedTaskIdentity357 {
     }
     $reasonCodes=@(
         foreach ($entry in $fields.GetEnumerator()) {
-            if ($entry.Value -ne $true) {
+            if ($entry.Value -ne $true -and -not ($entry.Key -ceq 'argumentsExact' -and $knownSwitchCase421)) {
                 switch ($entry.Key) {
                     'taskPresent' {'TASK_ABSENT'}
                     'rootTaskPath' {'TASK_PATH_MISMATCH'}
@@ -125,6 +148,8 @@ function Test-HubUnattendedTaskIdentity357 {
         checks=[pscustomobject]$fields
         reasonCodes=@($reasonCodes)
         argumentDiagnostic407=$argumentDiagnostic407
+        knownPowerShellSwitchCaseEquivalent421=[bool]$knownSwitchCase421
+        argumentPathCaseStillRequiresExactRepair421=($argumentDiagnostic407 -ceq 'CASE_ONLY_DIFFERENCE' -and -not $knownSwitchCase421)
         representationDifferenceAuthorizesChange407=$false
         changesMade=$false
     }
