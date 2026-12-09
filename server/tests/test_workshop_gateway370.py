@@ -292,6 +292,7 @@ def test_fleet423_signed_diagnostics_expiry_and_version(tmp_path, monkeypatch):
         assert expired["printerHost423"] is None
         assert expired["printerVersion423"] == "UNKNOWN"
 
+
 def test_print426_signed_job_metrics_and_expiry(tmp_path, monkeypatch):
     client, sessions, private = prepared(tmp_path, monkeypatch)
     now = int(time.time() * 1000)
