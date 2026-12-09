@@ -322,9 +322,11 @@ def test_print426_signed_job_metrics_and_expiry(tmp_path, monkeypatch):
         assert report370(db, now + 61000)["devices"] == []
     device["presence"] = "reported_idle"
     device["print_job426"]["state"] = "idle"
-    assert client.post(url, json=signed(private, nonce="b" * 32, devices=[device])).status_code == 403
+    packet = signed(private, nonce="b" * 32, devices=[device])
+    assert client.post(url, json=packet).status_code == 403
     device["kind"] = "serial"
-    assert client.post(url, json=signed(private, nonce="c" * 32, devices=[device])).status_code == 403
+    packet = signed(private, nonce="c" * 32, devices=[device])
+    assert client.post(url, json=packet).status_code == 403
 
 
 def test_print426_collector_does_not_call_unknown_idle():
