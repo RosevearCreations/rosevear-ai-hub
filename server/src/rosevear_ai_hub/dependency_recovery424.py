@@ -36,9 +36,7 @@ def _export_time(value: str, now: datetime) -> datetime:
     return observed.astimezone(UTC)
 
 
-def _restore_dependency(
-    archive: Path, secret: bytes, scratch: Path, expected: str
-) -> dict:
+def _restore_dependency(archive: Path, secret: bytes, scratch: Path, expected: str) -> dict:
     started = time.monotonic()
     at = datetime.now(UTC)
     if not SHA.fullmatch(expected) or digest(archive) != expected:
@@ -114,9 +112,7 @@ def _restore_dependency(
     }
 
 
-def verify_dependency(
-    archive: Path, secret: bytes, scratch: Path, expected: str
-) -> dict:
+def verify_dependency(archive: Path, secret: bytes, scratch: Path, expected: str) -> dict:
     archive = plain_path(archive)
     scratch = plain_path(scratch, directory=True)
     if (
