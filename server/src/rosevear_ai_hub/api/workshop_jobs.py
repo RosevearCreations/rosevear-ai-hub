@@ -19,7 +19,13 @@ from rosevear_ai_hub.auth import require_roles
 from rosevear_ai_hub.config import get_settings
 from rosevear_ai_hub.database import get_session
 from rosevear_ai_hub.integrations.devilndove import DevilNDoveClient, DevilNDoveError
-from rosevear_ai_hub.models import AuditEvent, User, WorkshopEquipment, WorkshopJob, WorkshopJobPhoto
+from rosevear_ai_hub.models import (
+    AuditEvent,
+    User,
+    WorkshopEquipment,
+    WorkshopJob,
+    WorkshopJobPhoto,
+)
 from rosevear_ai_hub.secrets import resolve_secret
 
 router = APIRouter(prefix="/api/v1/workshop/jobs", tags=["workshop-jobs"])
@@ -299,10 +305,7 @@ def _photo_evidence429(db: Session, job_id: int) -> list[dict]:
         .where(WorkshopJobPhoto.job_id == job_id)
         .order_by(WorkshopJobPhoto.id)
     ).all()
-    return [
-        {"id": row.id, "sha256": hashlib.sha256(row.photo_bytes).hexdigest()}
-        for row in rows
-    ]
+    return [{"id": row.id, "sha256": hashlib.sha256(row.photo_bytes).hexdigest()} for row in rows]
 
 
 def _verify_work_order429(db: Session, project_id: int, operation_id: int) -> dict:
@@ -375,10 +378,14 @@ def get_evidence429(job_id: int, _actor: EvidenceOwner429, db: DB, response: Res
 
 
 @router.post("/{job_id}/evidence429", status_code=201)
-def save_evidence429(job_id: int, body: ProjectEvidence429, actor: EvidenceOwner429, db: DB) -> dict:
+def save_evidence429(
+    job_id: int, body: ProjectEvidence429, actor: EvidenceOwner429, db: DB
+) -> dict:
     job = _get_job(db, job_id)
     if job.archived or job.revision != body.expected_revision:
-        raise HTTPException(status_code=409, detail="Refresh an active job before recording evidence.")
+        raise HTTPException(
+            status_code=409, detail="Refresh an active job before recording evidence."
+        )
     photos = _photo_evidence429(db, job_id)
     if body.project_id is not None and body.operation_id is not None:
         _verify_work_order429(db, body.project_id, body.operation_id)
