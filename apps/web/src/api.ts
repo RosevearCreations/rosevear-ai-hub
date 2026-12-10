@@ -3952,6 +3952,25 @@ export function getWorkshopEnrollment371(): Promise<WorkshopEnrollment371Report>
 }
 
 
+
+export type EquipmentPassportInput425 = {
+  expected_revision: number;
+  mapping: "none" | "usb_interface" | "camera_interface" | "network_manual";
+  interface_id?: string | null; network_address?: string | null;
+  manual_reference: string; owner_confirmed: true;
+};
+export type EquipmentPassportReport425 = {
+  equipment_id: number; revision: number; state: string;
+  snapshot: EquipmentPassportInput425 | null;
+  history: { revision: number; recorded_at: string; actor_id: number | null; mapping: string }[];
+};
+export function getEquipmentPassport425(id: number, signal?: AbortSignal) {
+  return authJson<EquipmentPassportReport425>("GET", `/api/v1/workshop-enrollment-371/equipment/${id}/passport425`, undefined, signal);
+}
+export function saveEquipmentPassport425(id: number, body: EquipmentPassportInput425, signal?: AbortSignal) {
+  return authJson<EquipmentPassportReport425>("POST", `/api/v1/workshop-enrollment-371/equipment/${id}/passport425`, body, signal);
+}
+
 // Build 372: Home Assistant Alexa exposure reconciliation. No provider writes.
 export type AlexaConsent372LocalReport = {
   schema: "rosevear.hub.alexa-consent.v372";
