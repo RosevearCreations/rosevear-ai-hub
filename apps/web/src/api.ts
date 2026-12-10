@@ -2867,6 +2867,23 @@ export function recordWorkshopMaintenanceEvent(equipmentId: number, input: {
   return authJson<WorkshopMaintenanceEvent>("POST", `/api/v1/workshop/equipment/${equipmentId}/maintenance-events`, input);
 }
 
+export type MaintenanceObservation428 = {
+  expected_revision: number;
+  minutes_since_service: number | null;
+  service_at_minutes: number | null;
+  consumables: { reference: string; unit: "piece" | "g" | "ml" | "m"; remaining: number; reorder_at: number }[];
+};
+export type MaintenanceObservationReport428 = {
+  state: string; observed_at: string | null; snapshot: MaintenanceObservation428 | null;
+  alerts: { id: string; kind: string; reference: string | null }[];
+};
+export function getMaintenanceObservations428(id: number, signal?: AbortSignal) {
+  return authJson<MaintenanceObservationReport428>("GET", `/api/v1/workshop/equipment/${id}/maintenance-observations428`, undefined, signal);
+}
+export function saveMaintenanceObservations428(id: number, input: MaintenanceObservation428, signal?: AbortSignal) {
+  return authJson<MaintenanceObservationReport428>("POST", `/api/v1/workshop/equipment/${id}/maintenance-observations428`, input, signal);
+}
+
 // Build 218: local manual workshop jobs; all edits require Owner/Administrator.
 export type WorkshopJobCategory = "jewelry" | "3d_print" | "cnc" | "laser" | "casting" | "sublimation" | "other";
 export type WorkshopJobStatus = "planned" | "active" | "paused" | "completed";

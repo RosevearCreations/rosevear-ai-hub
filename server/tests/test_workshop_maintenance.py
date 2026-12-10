@@ -299,3 +299,41 @@ def test_build_217_manual_identity_validation_and_export_source(tmp_path):
     assert overview["items"][0]["model_reference"] == "3018 Pro"
     assert overview["items"][0]["accessories"] == ["Clamp kit", "Dust shoe"]
     assert overview["automatic_equipment_control"] is False
+
+
+def test_maintenance428_manual_snapshot_alerts_and_revision(tmp_path):
+    client, sessions = setup_client(tmp_path)
+    eid = equipment(client)
+    route = f"/api/v1/workshop/equipment/{eid}"
+    assert client.put(route + "/maintenance", json=plan_body()).status_code == 200
+    observation = route + "/maintenance-observations428"
+    assert client.get(observation).json()["state"] == "missing"
+    body = {
+        "expected_revision": 1,
+        "minutes_since_service": 120,
+        "service_at_minutes": 100,
+        "consumables": [
+            {"reference": "Filter SKU 01", "unit": "piece", "remaining": 1, "reorder_at": 2}
+        ],
+    }
+    assert client.post(observation, json=body).status_code == 201
+    report = client.get(observation).json()
+    assert {a["kind"] for a in report["alerts"]} == {
+        "overdue",
+        "usage_due",
+        "low_consumable",
+    }
+    assert report["inventory_authoritative"] is False
+    assert client.post(observation, json=body).status_code == 201
+    assert client.get(observation).json()["alerts"] == report["alerts"]
+    with sessions() as db:
+        item = db.get(WorkshopEquipment, eid)
+        assert item.readiness_status == "unverified"
+        assert db.scalar(select(WorkshopMaintenancePlan)).revision == 1
+    invalid = {**body, "consumables": body["consumables"] * 2}
+    assert client.post(observation, json=invalid).status_code == 422
+    assert client.post(route + "/maintenance-events", json=service_body()).status_code == 201
+    assert client.get(observation).json()["snapshot"] is None
+    assert client.post(observation, json=body).status_code == 409
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    assert client.get(observation).status_code == 401

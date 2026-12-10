@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -15,6 +15,7 @@ from rosevear_ai_hub.audit import record_audit_event
 from rosevear_ai_hub.auth import require_roles
 from rosevear_ai_hub.database import get_session
 from rosevear_ai_hub.models import (
+    AuditEvent,
     User,
     WorkshopEquipment,
     WorkshopMaintenanceEvent,
@@ -421,3 +422,130 @@ def record_maintenance_event(
     db.commit()
     db.refresh(event)
     return _event_out(event)
+
+
+class ConsumableObservation428(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reference: str = Field(min_length=1, max_length=120)
+    unit: Literal["piece", "g", "ml", "m"]
+    remaining: int = Field(ge=0, le=10_000_000)
+    reorder_at: int = Field(ge=0, le=10_000_000)
+
+
+class MaintenanceObservation428(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_revision: int = Field(ge=1)
+    minutes_since_service: int | None = Field(default=None, ge=0, le=10_000_000)
+    service_at_minutes: int | None = Field(default=None, ge=1, le=10_000_000)
+    consumables: list[ConsumableObservation428] = Field(default_factory=list, max_length=20)
+
+
+_OBSERVATION428 = "workshop.maintenance.observation428"
+
+
+def observation_report428(db: Session, equipment_id: int) -> dict:
+    item = _get_equipment(db, equipment_id)
+    plan = _get_plan(db, equipment_id)
+    now = datetime.now(UTC)
+    event = db.scalar(
+        select(AuditEvent)
+        .where(
+            AuditEvent.event_type == _OBSERVATION428,
+            AuditEvent.object_type == "workshop_equipment",
+            AuditEvent.object_id == str(equipment_id),
+        )
+        .order_by(AuditEvent.id.desc())
+        .limit(1)
+    )
+    alerts = []
+    due, overdue = _due_state(item, plan, now)
+    if due in {"blocked", "disabled"}:
+        alerts.append({"id": f"{equipment_id}:safety", "kind": due, "reference": None})
+    if overdue or due in {"due_soon", "unplanned"}:
+        alerts.append(
+            {
+                "id": f"{equipment_id}:calendar",
+                "kind": "overdue" if overdue else due,
+                "reference": None,
+            }
+        )
+    snapshot = None
+    status = "missing"
+    if event is not None:
+        status = "stale_or_changed_plan"
+        try:
+            payload = MaintenanceObservation428.model_validate(event.sanitized_arguments)
+        except ValueError:
+            payload = None
+        if (
+            payload is not None
+            and plan is not None
+            and payload.expected_revision == plan.revision
+            and timedelta(0) <= now - _utc(event.created_at) <= timedelta(days=7)
+            and all(part.reference in plan.parts_refs_json for part in payload.consumables)
+        ):
+            snapshot = payload.model_dump()
+            status = "manual_observation"
+            if (
+                payload.minutes_since_service is not None
+                and payload.service_at_minutes is not None
+                and payload.minutes_since_service >= payload.service_at_minutes
+            ):
+                alerts.append(
+                    {"id": f"{equipment_id}:usage", "kind": "usage_due", "reference": None}
+                )
+            for part in payload.consumables:
+                if part.remaining <= part.reorder_at:
+                    alerts.append(
+                        {
+                            "id": f"{equipment_id}:part:{part.reference}",
+                            "kind": "low_consumable",
+                            "reference": part.reference,
+                        }
+                    )
+    return {
+        "state": status,
+        "observed_at": _as_iso(event.created_at) if event is not None else None,
+        "snapshot": snapshot,
+        "alerts": alerts,
+        "inventory_authoritative": False,
+        "automatic_equipment_control": False,
+        "safety_certification": False,
+    }
+
+
+@router.get("/equipment/{equipment_id}/maintenance-observations428")
+def get_observation428(equipment_id: int, _actor: Maintainer, db: DB, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return observation_report428(db, equipment_id)
+
+
+@router.post("/equipment/{equipment_id}/maintenance-observations428", status_code=201)
+def save_observation428(
+    equipment_id: int, body: MaintenanceObservation428, actor: Maintainer, db: DB
+) -> dict:
+    item = _get_equipment(db, equipment_id)
+    plan = _get_plan(db, equipment_id)
+    if plan is None or plan.revision != body.expected_revision:
+        raise HTTPException(status_code=409, detail="Refresh the current maintenance plan.")
+    if item.disabled:
+        raise HTTPException(status_code=409, detail="Disabled equipment cannot log new usage.")
+    if (body.minutes_since_service is None) != (body.service_at_minutes is None):
+        raise HTTPException(status_code=422, detail="Enter both usage values or neither.")
+    refs = [part.reference for part in body.consumables]
+    if len(set(refs)) != len(refs) or any(ref not in plan.parts_refs_json for ref in refs):
+        raise HTTPException(status_code=422, detail="Use distinct existing plan part references.")
+    if body.minutes_since_service is None and not refs:
+        raise HTTPException(status_code=422, detail="Enter at least one manual observation.")
+    record_audit_event(
+        db,
+        actor_user_id=actor.id,
+        event_type=_OBSERVATION428,
+        object_type="workshop_equipment",
+        object_id=str(item.id),
+        action="manual_snapshot",
+        arguments=body.model_dump(),
+        result={"ok": True, "inventory_changed": False, "equipment_changed": False},
+    )
+    db.commit()
+    return observation_report428(db, equipment_id)
