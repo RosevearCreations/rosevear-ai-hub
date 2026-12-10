@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import "./workshop-print.css";
+import { MaintenanceObservations428 } from "./MaintenanceObservations428";
 
 import {
   getUsers, getWorkshopMaintenanceEvents, getWorkshopMaintenanceOverview,
@@ -13,7 +14,7 @@ import {
 const DUE_OPTIONS: { state: WorkshopMaintenanceDue | "all"; label: string }[] = [
   { state: "all", label: "All schedule states" },
   { state: "blocked", label: "Blocked" }, { state: "overdue", label: "Overdue" },
-  { state: "due_soon", label: "Due within seven days" },
+  { state: "due_soon", label: "Due within configured reminder window" },
   { state: "unplanned", label: "No schedule" }, { state: "scheduled", label: "Scheduled" },
   { state: "disabled", label: "Disabled" },
 ];
@@ -302,6 +303,9 @@ export function WorkshopMaintenancePlanner({ role, onChanged }: {
           </button>
         </form>}
       </>}
+      {canManage && chosen.plan && <MaintenanceObservations428
+        key={chosen.equipment_id + ":" + chosen.plan.revision}
+        equipmentId={chosen.equipment_id} plan={chosen.plan} disabled={chosen.disabled} />}
       <section className="workshop-print-checklist" aria-label="Printable equipment safety checklist">
         <h4>Paper review checklist — {chosen.name}</h4>
         <p>Location: {chosen.station_name} · Model: {chosen.model_reference || "Not recorded"} · Due: {maintenanceDate(chosen.plan?.next_due_at || chosen.legacy_due_at)}</p>
