@@ -338,6 +338,32 @@ class DevilNDoveClient:
             )
         return DevilNDoveReadPage(records=tuple(records))
 
+    def work_order_reference429(self, project_id: int, operation_id: int) -> dict[str, Any]:
+        """Read one authoritative work-order reference; do not import its history or notes."""
+        if any(type(value) is not int or value <= 0 for value in (project_id, operation_id)):
+            raise DevilNDoveRequestError("Invalid work-order reference.")
+        payload = self._request_json(
+            "/api/admin/project-work-orders", params={"project_id": str(project_id)}
+        )
+        project = payload.get("project")
+        operations = payload.get("operations")
+        if (
+            payload.get("ok") is not True
+            or not isinstance(project, dict)
+            or project.get("creative_work_project_id") != project_id
+            or not isinstance(operations, list)
+            or len(operations) > 80
+        ):
+            raise DevilNDoveRequestError("Work-order project could not be verified.")
+        matching = [
+            row
+            for row in operations
+            if isinstance(row, dict) and row.get("creative_project_operation_id") == operation_id
+        ]
+        if len(matching) != 1 or matching[0].get("plan_status") == "retired":
+            raise DevilNDoveRequestError("Active work-order operation could not be verified.")
+        return {"project_id": project_id, "operation_id": operation_id}
+
     def inventory(self, *, limit: int = 100) -> DevilNDoveReadPage:
         """Read the dedicated Inventory-owned read contract."""
 
