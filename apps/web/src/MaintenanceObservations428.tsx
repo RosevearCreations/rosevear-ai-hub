@@ -12,7 +12,7 @@ export function MaintenanceObservations428({ equipmentId, plan, disabled }: {
   const [report, setReport] = useState<MaintenanceObservationReport428 | null>(null);
   const [minutes, setMinutes] = useState("");
   const [threshold, setThreshold] = useState("");
-  const [parts, setParts] = useState<Record<string, Draft>>({});
+  const [parts, setParts] = useState<Map<string, Draft>>(() => new Map());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const controller = useRef<AbortController | null>(null);
@@ -20,7 +20,7 @@ export function MaintenanceObservations428({ equipmentId, plan, disabled }: {
     setReport(next);
     setMinutes(next.snapshot?.minutes_since_service?.toString() ?? "");
     setThreshold(next.snapshot?.service_at_minutes?.toString() ?? "");
-    setParts(Object.fromEntries((next.snapshot?.consumables ?? []).map(p =>
+    setParts(new Map((next.snapshot?.consumables ?? []).map(p =>
       [p.reference, { unit: p.unit, remaining: String(p.remaining), reorder: String(p.reorder_at) }])));
   }
   useEffect(() => {
@@ -36,7 +36,7 @@ export function MaintenanceObservations428({ equipmentId, plan, disabled }: {
     const signal = controller.current?.signal;
     if (!signal || signal.aborted || disabled || busy || !report) return;
     const entries = plan.parts_refs.flatMap(reference => {
-      const p = parts[reference];
+      const p = parts.get(reference);
       return p && (p.remaining !== "" || p.reorder !== "") ? [{ reference, ...p }] : [];
     });
     if ((minutes === "") !== (threshold === "") || entries.some(p => p.remaining === "" || p.reorder === "")) {
@@ -56,7 +56,7 @@ export function MaintenanceObservations428({ equipmentId, plan, disabled }: {
     finally { if (!signal.aborted) setBusy(false); }
   }
   function change(reference: string, patch: Partial<Draft>) {
-    setParts(old => ({ ...old, [reference]: { unit: "piece", remaining: "", reorder: "", ...old[reference], ...patch } }));
+    setParts(old => new Map(old).set(reference, { ...(old.get(reference) ?? { unit: "piece", remaining: "", reorder: "" }), ...patch }));
   }
   return <section className="panel" aria-label="Usage and consumable observations">
     <h4>Manual usage &amp; consumable alerts</h4>
@@ -75,14 +75,14 @@ export function MaintenanceObservations428({ equipmentId, plan, disabled }: {
         <input type="number" min={1} max={10000000} step={1} value={threshold} onChange={e => setThreshold(e.target.value)} />
       </label>
       {plan.parts_refs.map(reference => <fieldset key={reference}><legend>{reference}</legend>
-        <label>Unit<select value={parts[reference]?.unit ?? "piece"}
+        <label>Unit<select value={parts.get(reference)?.unit ?? "piece"}
           onChange={e => change(reference, { unit: e.target.value as Part["unit"] })}>
           {(["piece", "g", "ml", "m"] as const).map(u => <option key={u}>{u}</option>)}
         </select></label>
         <label>Observed remaining<input type="number" min={0} max={10000000} step={1}
-          value={parts[reference]?.remaining ?? ""} onChange={e => change(reference, { remaining: e.target.value })} /></label>
+          value={parts.get(reference)?.remaining ?? ""} onChange={e => change(reference, { remaining: e.target.value })} /></label>
         <label>Low-stock threshold<input type="number" min={0} max={10000000} step={1}
-          value={parts[reference]?.reorder ?? ""} onChange={e => change(reference, { reorder: e.target.value })} /></label>
+          value={parts.get(reference)?.reorder ?? ""} onChange={e => change(reference, { reorder: e.target.value })} /></label>
       </fieldset>)}
       <button type="submit" disabled={disabled || busy || !report}>Record manual snapshot</button>
     </form>
