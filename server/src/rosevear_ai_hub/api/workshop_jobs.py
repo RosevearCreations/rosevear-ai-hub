@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -14,8 +16,11 @@ from sqlalchemy.orm import Session
 
 from rosevear_ai_hub.audit import record_audit_event
 from rosevear_ai_hub.auth import require_roles
+from rosevear_ai_hub.config import get_settings
 from rosevear_ai_hub.database import get_session
-from rosevear_ai_hub.models import User, WorkshopEquipment, WorkshopJob, WorkshopJobPhoto
+from rosevear_ai_hub.integrations.devilndove import DevilNDoveClient, DevilNDoveError
+from rosevear_ai_hub.models import AuditEvent, User, WorkshopEquipment, WorkshopJob, WorkshopJobPhoto
+from rosevear_ai_hub.secrets import resolve_secret
 
 router = APIRouter(prefix="/api/v1/workshop/jobs", tags=["workshop-jobs"])
 DB = Annotated[Session, Depends(get_session)]
@@ -246,3 +251,147 @@ def remove_photo(job_id: int, photo_id: int, actor: Owner, db: DB) -> Response:
     )
     db.commit()
     return Response(status_code=204)
+
+
+class ProjectFile429(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    label: str = Field(min_length=1, max_length=120)
+    sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+    @model_validator(mode="after")
+    def safe_reference(self) -> ProjectFile429:
+        if (
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _().-]{0,119}", self.label)
+            or ".." in self.label
+            or self.label.rsplit(".", 1)[-1].lower()
+            not in {"stl", "step", "stp", "obj", "3mf", "f3d", "dxf", "svg", "gcode", "nc", "blend"}
+        ):
+            raise ValueError("Use a supported project filename only, without a path or URL.")
+        return self
+
+
+class ProjectEvidence429(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_revision: int = Field(ge=1)
+    files: list[ProjectFile429] = Field(default_factory=list, max_length=10)
+    observation: str = Field(default="", max_length=500)
+    project_id: int | None = Field(default=None, ge=1, le=9007199254740991)
+    operation_id: int | None = Field(default=None, ge=1, le=9007199254740991)
+
+    @model_validator(mode="after")
+    def validate_reference(self) -> ProjectEvidence429:
+        if (self.project_id is None) != (self.operation_id is None):
+            raise ValueError("Enter both Devil n Dove project and operation IDs or neither.")
+        if len({file.label.casefold() for file in self.files}) != len(self.files):
+            raise ValueError("File labels must be distinct.")
+        if not self.files and not self.observation.strip() and self.project_id is None:
+            raise ValueError("Record at least one piece of project evidence.")
+        return self
+
+
+EvidenceOwner429 = Annotated[User, Depends(require_roles("owner"))]
+_EVIDENCE429 = "workshop.job.evidence429"
+
+
+def _photo_evidence429(db: Session, job_id: int) -> list[dict]:
+    rows = db.scalars(
+        select(WorkshopJobPhoto)
+        .where(WorkshopJobPhoto.job_id == job_id)
+        .order_by(WorkshopJobPhoto.id)
+    ).all()
+    return [
+        {"id": row.id, "sha256": hashlib.sha256(row.photo_bytes).hexdigest()}
+        for row in rows
+    ]
+
+
+def _verify_work_order429(db: Session, project_id: int, operation_id: int) -> dict:
+    settings = get_settings()
+    try:
+        credential = resolve_secret(db, "devilndove.admin_token", settings)
+        if not credential:
+            raise RuntimeError("Missing credential.")
+        client = DevilNDoveClient(
+            settings.devilndove_base_url,
+            credential,
+            timeout_seconds=settings.devilndove_timeout_seconds,
+        )
+        return client.work_order_reference429(project_id, operation_id)
+    except (DevilNDoveError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Devil n Dove work-order verification unavailable; no linkage saved.",
+        ) from exc
+
+
+def _evidence_report429(db: Session, job: WorkshopJob) -> dict:
+    event = db.scalar(
+        select(AuditEvent)
+        .where(
+            AuditEvent.event_type == _EVIDENCE429,
+            AuditEvent.object_type == "workshop_job",
+            AuditEvent.object_id == str(job.id),
+        )
+        .order_by(AuditEvent.id.desc())
+        .limit(1)
+    )
+    current_photos = _photo_evidence429(db, job.id)
+    snapshot = None
+    state = "missing"
+    if event is not None:
+        state = "stale_job_or_photos"
+        data = event.sanitized_arguments
+        result = event.result
+        if isinstance(data, dict) and isinstance(result, dict):
+            try:
+                body = ProjectEvidence429.model_validate(data)
+            except ValueError:
+                body = None
+            if (
+                body is not None
+                and body.expected_revision == job.revision
+                and result.get("photos") == current_photos
+                and result.get("ok") is True
+                and not job.archived
+            ):
+                snapshot = body.model_dump()
+                state = "local_evidence_current"
+    return {
+        "state": state,
+        "snapshot": snapshot,
+        "recorded_at": event.created_at.isoformat() if event is not None else None,
+        "job_revision": job.revision,
+        "photo_count": len(current_photos),
+        "business_reference_verified_at_save": bool(snapshot and snapshot["project_id"]),
+        "business_write": False,
+        "files_uploaded": False,
+    }
+
+
+@router.get("/{job_id}/evidence429")
+def get_evidence429(job_id: int, _actor: EvidenceOwner429, db: DB, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return _evidence_report429(db, _get_job(db, job_id))
+
+
+@router.post("/{job_id}/evidence429", status_code=201)
+def save_evidence429(job_id: int, body: ProjectEvidence429, actor: EvidenceOwner429, db: DB) -> dict:
+    job = _get_job(db, job_id)
+    if job.archived or job.revision != body.expected_revision:
+        raise HTTPException(status_code=409, detail="Refresh an active job before recording evidence.")
+    photos = _photo_evidence429(db, job_id)
+    if body.project_id is not None and body.operation_id is not None:
+        _verify_work_order429(db, body.project_id, body.operation_id)
+    record_audit_event(
+        db,
+        actor_user_id=actor.id,
+        event_type=_EVIDENCE429,
+        object_type="workshop_job",
+        object_id=str(job_id),
+        action="record_local_evidence",
+        arguments=body.model_dump(),
+        result={"ok": True, "photos": photos, "business_write": False},
+    )
+    db.commit()
+    db.refresh(job)
+    return _evidence_report429(db, job)

@@ -150,3 +150,71 @@ def test_build_218_migration_from_0027(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{database}")
     tables = set(inspect(engine).get_table_names())
     assert {"workshop_jobs", "workshop_job_photos"}.issubset(tables)
+
+
+def test_429_project_evidence_is_private_and_revision_bound(tmp_path, monkeypatch):
+    from rosevear_ai_hub.api import workshop_jobs
+
+    client, _ = client_and_db(tmp_path)
+    job = client.post("/api/v1/workshop/jobs", json=payload()).json()
+    route = f"/api/v1/workshop/jobs/{job['id']}"
+    evidence = route + "/evidence429"
+    body = {
+        "expected_revision": 1,
+        "files": [{"label": "Pendant.stl", "sha256": "a" * 64}],
+        "observation": "Manual model review",
+        "project_id": 10,
+        "operation_id": 20,
+    }
+    seen = []
+    monkeypatch.setattr(
+        workshop_jobs,
+        "_verify_work_order429",
+        lambda db, project, operation: seen.append((project, operation)),
+    )
+    assert client.post(evidence, json=body).status_code == 201
+    report = client.get(evidence).json()
+    assert seen == [(10, 20)]
+    assert report["business_reference_verified_at_save"] is True
+    assert report["business_write"] is False
+    assert report["files_uploaded"] is False
+    assert report["snapshot"]["files"][0]["label"] == "Pendant.stl"
+    invalid = {**body, "files": [{"label": "../private.stl"}]}
+    assert client.post(evidence, json=invalid).status_code == 422
+    assert client.post(evidence, json={**body, "operation_id": None}).status_code == 422
+    photo = b"\x89PNG\r\n\x1a\n" + b"owner photo"
+    assert client.post(route + "/photos", files={"photo": ("a.png", photo)}).status_code == 201
+    assert client.get(evidence).json()["state"] == "stale_job_or_photos"
+    assert client.post(evidence, json=body).status_code == 201
+    assert client.put(route, json={**payload(), "expected_revision": 1}).status_code == 200
+    assert client.get(evidence).json()["snapshot"] is None
+    assert client.post(evidence, json=body).status_code == 409
+    assert TestClient(client.app).get(evidence).status_code == 401
+
+
+def test_429_work_order_read_rejects_wrong_project_and_retired_operation():
+    import httpx
+    import pytest
+
+    from rosevear_ai_hub.integrations.devilndove import DevilNDoveClient, DevilNDoveRequestError
+
+    project = {"creative_work_project_id": 10}
+    operation = {"creative_project_operation_id": 20, "plan_status": "active"}
+
+    def response(request):
+        assert request.method == "GET"
+        assert request.url.path == "/api/admin/project-work-orders"
+        assert request.url.params["project_id"] == "10"
+        return httpx.Response(200, json={"ok": True, "project": project, "operations": [operation]})
+
+    client = DevilNDoveClient(
+        "https://example.test", "fixture", transport=httpx.MockTransport(response)
+    )
+    assert client.work_order_reference429(10, 20) == {"project_id": 10, "operation_id": 20}
+    operation["plan_status"] = "retired"
+    with pytest.raises(DevilNDoveRequestError):
+        client.work_order_reference429(10, 20)
+    operation["plan_status"] = "active"
+    project["creative_work_project_id"] = 11
+    with pytest.raises(DevilNDoveRequestError):
+        client.work_order_reference429(10, 20)

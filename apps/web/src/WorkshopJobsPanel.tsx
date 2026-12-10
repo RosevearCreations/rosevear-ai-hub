@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { ProjectEvidence429 } from "./ProjectEvidence429";
 import {
   createWorkshopJob, deleteWorkshopJobPhoto, getWorkshopEquipment, getWorkshopJobs,
   updateWorkshopJob, uploadWorkshopJobPhoto, workshopJobPhotoUrl,
@@ -153,6 +154,7 @@ export function WorkshopJobsPanel({ role }: { role: AuthUser["role"] }) {
         {canEdit && <label><input type="checkbox" checked={draft.archived} onChange={(event) => setDraft({ ...draft, archived: event.target.checked })} /> Archived (reversible)</label>}
         {canEdit && <button type="submit" disabled={busy}>{selected === null ? "Create manual job" : `Save job revision ${revision}`}</button>}
       </form>
+      {role === "owner" && selectedJob && <ProjectEvidence429 key={selectedJob.id + ":" + selectedJob.revision + ":" + selectedJob.photos.map(p => p.id).join(",")} job={selectedJob} />}
       {selectedJob && <section aria-label="Private job photos">
         <h4>Private local photos</h4>
         <ul>{selectedJob.photos.map((item) => <li key={item.id}>

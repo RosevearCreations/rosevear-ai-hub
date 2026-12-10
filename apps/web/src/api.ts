@@ -2928,6 +2928,25 @@ export async function deleteWorkshopJobPhoto(id: number, photoId: number): Promi
   if (!response.ok) { reportAuthFailure(response, path); throw new Error(`Photo removal failed (${response.status})`); }
 }
 
+
+export type ProjectEvidenceInput429 = {
+  expected_revision: number;
+  files: { label: string; sha256: string | null }[];
+  observation: string;
+  project_id: number | null;
+  operation_id: number | null;
+};
+export type ProjectEvidenceReport429 = {
+  state: string; snapshot: ProjectEvidenceInput429 | null; recorded_at: string | null;
+  job_revision: number; photo_count: number; business_reference_verified_at_save: boolean;
+};
+export function getProjectEvidence429(id: number, signal?: AbortSignal) {
+  return authJson<ProjectEvidenceReport429>("GET", `/api/v1/workshop/jobs/${id}/evidence429`, undefined, signal);
+}
+export function saveProjectEvidence429(id: number, input: ProjectEvidenceInput429, signal?: AbortSignal) {
+  return authJson<ProjectEvidenceReport429>("POST", `/api/v1/workshop/jobs/${id}/evidence429`, input, signal);
+}
+
 // Build 219: owner-reviewed task overlay. Source records never mutate from board decisions.
 export type MaintenanceSourceKind = "household" | "workshop_manual" | "workshop_equipment" | "device" | "camera";
 export type MaintenanceActionStatus = "open" | "deferred" | "closed";
