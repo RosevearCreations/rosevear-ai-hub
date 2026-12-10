@@ -56,6 +56,7 @@ function mockPreferences() {
       }
       return { ok: true, json: async () => ({ favorite_camera_ids: [], compact: false, revision: 0 }) };
     }
+    if (url.endsWith("/api/v1/workshop-gateway-370/status")) return { ok: true, json: async () => ({ sourceIsLive: false, receipt: null, devices: [] }) };
     throw new Error(`Unexpected API call: ${url}`);
   }));
   return () => writes;
@@ -169,4 +170,32 @@ describe("Build 141 private Camera Wall", () => {
     await screen.findByRole("region", { name: "Hall camera group" });
   });
 
+});
+
+test("Build 427 owner explicitly selects a distinct workshop pair and does not resume failed playback", async () => {
+  mockPreferences();
+  const cameras = [camera(1), camera(2)];
+  const { rerender } = render(<CameraWallV2 cameras={cameras} dashboard={dashboard()}
+    transport={transport} userId={1} allowCompare workshopOwner />);
+  await screen.findByRole("region", { name: "Hall camera group" });
+  const start = screen.getByRole("button", { name: "Start workshop pair" });
+  expect(start).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Nozzle camera"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Overview camera"), { target: { value: "2" } });
+  expect(document.querySelectorAll("iframe")).toHaveLength(0);
+  expect(start).toBeEnabled();
+  fireEvent.click(start);
+  expect(document.querySelectorAll("iframe")).toHaveLength(2);
+  expect(screen.getByRole("region", { name: "Signed print observation" })).toBeInTheDocument();
+  rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard("failed")}
+    transport={transport} userId={1} allowCompare workshopOwner />);
+  await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(1));
+  expect(screen.queryByRole("region", { name: "Signed print observation" })).not.toBeInTheDocument();
+  rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard()}
+    transport={transport} userId={1} allowCompare workshopOwner />);
+  expect(document.querySelectorAll("iframe")).toHaveLength(1);
+  rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard()}
+    transport={transport} userId={1} allowCompare />);
+  await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(0));
+  expect(screen.queryByRole("region", { name: "Workshop print observation setup" })).not.toBeInTheDocument();
 });
