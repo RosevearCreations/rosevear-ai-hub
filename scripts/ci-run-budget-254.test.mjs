@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { REQUIRED_GATES_254, summarizeRun254 } from "./ci-run-budget-254.mjs";
+import { REQUIRED_GATES_254, summarizeRun254, readPublishedGates425 } from "./ci-run-budget-254.mjs";
 
 const started = "2026-11-05T06:00:00Z";
 const run = { id: 254, event: "pull_request", status: "in_progress",
@@ -70,3 +70,24 @@ assert.throws(() => summarizeRun254({ ...retryInput, jobs: retryInput.jobs.map(j
   /outside a verified retry/);
 
 console.log("Build 254: event scope, all five protected gates, and queue budgets fail closed");
+
+let reads425 = 0;
+let waits425 = 0;
+const published425 = await readPublishedGates425(async () => {
+  reads425++;
+  const visible = reads425 === 1 ? jobs.filter(job => job.name !== "backend") : jobs;
+  return { run, page: { total_count: visible.length, jobs: visible } };
+}, requiredResults, async () => { waits425++; }, 3);
+assert.equal(reads425, 2);
+assert.equal(waits425, 1);
+assert.equal(summarizeRun254({ ...input, jobs: published425.page.jobs }).gateRows.length, 5);
+await assert.rejects(() => readPublishedGates425(async () => ({
+  run, page: { total_count: 0, jobs: [] },
+}), requiredResults, async () => {}, 2), /not published/);
+let failedReads425 = 0;
+await assert.rejects(() => readPublishedGates425(async () => {
+  failedReads425++;
+  const failed = jobs.map(job => job.name === "backend" ? { ...job, conclusion: "failure" } : job);
+  return { run, page: { total_count: failed.length, jobs: failed } };
+}, requiredResults, async () => {}, 3), /failed/);
+assert.equal(failedReads425, 1);
