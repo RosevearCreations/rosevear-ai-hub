@@ -281,6 +281,7 @@ def _passport_report425(db: Session, item: WorkshopEquipment) -> dict:
         ],
         "physical_identity_verified": False,
         "connection_verified": False,
+        "historical_receipt_signature_reverified": False,
         "automatic_equipment_control": False,
     }
 
@@ -303,7 +304,7 @@ def save_passport425(equipment_id: int, body: Passport425, actor: Owner, db: DB)
     changed = db.execute(
         update(WorkshopEquipment)
         .where(WorkshopEquipment.id == equipment_id)
-        .values(name=WorkshopEquipment.name)
+        .values(name=WorkshopEquipment.name, updated_at=WorkshopEquipment.updated_at)
     )
     if changed.rowcount != 1:
         raise HTTPException(status_code=404, detail="Equipment not found.")
@@ -326,7 +327,9 @@ def save_passport425(equipment_id: int, body: Passport425, actor: Owner, db: DB)
         )
         current = list(db.scalars(select(AuditEvent).where(AuditEvent.id.in_(latest)).limit(201)))
         if len(current) > 200:
-            raise HTTPException(status_code=409, detail="Passport review scope exceeds 200 records.")
+            raise HTTPException(
+                status_code=409, detail="Passport review scope exceeds 200 records."
+            )
         for event in current:
             other = event.sanitized_arguments
             other_binding = (
