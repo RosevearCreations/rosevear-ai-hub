@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { HouseholdCommission430 } from "./HouseholdCommission430";
 
 import {
   captureHomeInventory369, getHomeInventory369, reviewHomeIdentity369,
@@ -107,6 +108,7 @@ export function HomeInventory369({ role }: { role: AuthRole }) {
             <article className="panel"><h3>Possible name duplicates</h3>
               <p>{report.counts.duplicateCandidates}</p></article>
           </div>
+          <HouseholdCommission430 key={report.lastCapture?.id ?? 0} report={report} sourceError={Boolean(error)} />
           <div className="device-registry-filters">
             <label>Find device, entity, room or MQTT reference
               <input value={search} maxLength={120} onChange={(event) =>
