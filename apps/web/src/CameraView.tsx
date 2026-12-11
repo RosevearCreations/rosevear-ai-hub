@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { FrigatePanel } from "./FrigatePanel";
 import { CameraReliability375 } from "./CameraReliability375";
@@ -7,6 +7,8 @@ import { ServerCameraInventory } from "./ServerCameraInventory";
 import { CameraBulkRestorePanel } from "./CameraBulkRestorePanel";
 import { CameraPlaybackWorkbench } from "./CameraPlaybackWorkbench";
 import { CameraWallV2 } from "./CameraWallV2";
+import { CameraFleet432 } from "./CameraFleet432";
+import { cameraDashboardCurrent432 } from "./cameraPlaybackReview";
 
 import {
   configureCameraStream,
@@ -56,23 +58,31 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<CameraPreviewResult | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const requestGeneration = useRef(0);
+  const [clock432, setClock432] = useState(Date.now);
+  const currentDashboard = cameraDashboardCurrent432(dashboard, clock432) ? dashboard : null;
+  const privateTransport = currentDashboard?.transport_online === true ? transport : null;
   const canAdminister =
     currentUser.role === "owner" || currentUser.role === "administrator";
 
   async function refresh(signal?: AbortSignal) {
+    const generation = ++requestGeneration.current;
     try {
       const [cameras, go2rtc, cameraDashboard] = await Promise.allSettled([
         getCameras(signal),
         getGo2RTCStatus(signal),
         getCameraDashboard(signal),
       ]);
-      if (signal?.aborted) return;
+      if (signal?.aborted || generation !== requestGeneration.current) return;
       if (cameras.status === "rejected") throw cameras.reason;
       setState({ kind: "ready", cameras: cameras.value });
       setTransport(go2rtc.status === "fulfilled" ? go2rtc.value : null);
       setDashboard(cameraDashboard.status === "fulfilled" ? cameraDashboard.value : null);
     } catch (caught: unknown) {
-      if (caught instanceof DOMException && caught.name === "AbortError") return;
+      if (signal?.aborted || generation !== requestGeneration.current ||
+          (caught instanceof DOMException && caught.name === "AbortError")) return;
+      setDashboard(null);
+      setTransport(null);
       setState({
         kind: "error",
         message: "Unable to load camera dashboard. Check sign-in and private service availability.",
@@ -87,12 +97,12 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     const timer = window.setInterval(() => {
-      void getCameraDashboard()
-        .then(setDashboard)
-        .catch(() => setDashboard(null));
+      if (!document.hidden) void refresh(controller.signal);
     }, 30_000);
-    return () => window.clearInterval(timer);
+    const tick = window.setInterval(() => setClock432(Date.now()), 1000);
+    return () => { controller.abort(); requestGeneration.current++; window.clearInterval(timer); window.clearInterval(tick); };
   }, []);
 
   async function run(action: () => Promise<void>) {
@@ -321,6 +331,7 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
         ) : null}
       </section>
 
+      {state.kind === "ready" && <CameraFleet432 cameras={state.cameras} dashboard={dashboard} transport={transport} />}
       {state.kind === "ready" ? (
         <section className="camera-mode-switch" aria-label="Private playback workspace">
           <div role="group" aria-label="Camera workspace mode">
@@ -331,10 +342,10 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
           </div>
           <p>Opening the other workspace closes any active video iframe. Only one workspace can stream at a time.</p>
           {cameraMode === "acceptance" ? (
-            <CameraPlaybackWorkbench cameras={state.cameras} dashboard={dashboard} transport={transport}
+            <CameraPlaybackWorkbench cameras={state.cameras} dashboard={currentDashboard} transport={privateTransport}
               canAdminister={canAdminister} onRefresh={refresh} />
           ) : (
-            <CameraWallV2 cameras={state.cameras} dashboard={dashboard} transport={transport} userId={currentUser.id} allowCompare={canAdminister} workshopOwner={currentUser.role === "owner"} />
+            <CameraWallV2 cameras={state.cameras} dashboard={currentDashboard} transport={privateTransport} userId={currentUser.id} allowCompare={canAdminister} workshopOwner={currentUser.role === "owner"} />
           )}
         </section>
       ) : null}

@@ -54,3 +54,10 @@ describe("private camera playback guard", () => {
     expect(cameraBinding(camera)).not.toContain("password");
   });
 });
+
+ test("432 rejects ambiguous or unexpected viewer parameters and non-online probe status", () => {
+  for (const suffix of ["&src=camera-8", "&extra=private", "&mode=other", "#fragment", "&mode=mse&mode=hls"]) {
+    expect(review(camera, { ...health, viewer_url: "http://127.0.0.1:1984/stream.html?src=camera-7" + suffix }).ready).toBe(false);
+  }
+  expect(review(camera, { ...health, last_probe_status: "failed" }).ready).toBe(false);
+});
