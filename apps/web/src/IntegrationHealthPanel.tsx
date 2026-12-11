@@ -97,14 +97,28 @@ export function IntegrationHealthPanel({ ownerId }: { ownerId: string }) {
   const [items, setItems] = useState<Observation[] | null>(null);
   const [checked, setChecked] = useState("");
   const [busy, setBusy] = useState(false);
+  const [observedAt, setObservedAt] = useState<number | null>(null);
+  const [clock, setClock] = useState(Date.now);
+  const [durations, setDurations] = useState<number[]>([]);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    setItems(null); setObservedAt(null); setDurations([]); setBusy(false);
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => { request.current?.abort(); request.current = null; window.clearInterval(timer); };
+  }, [ownerId]);
 
   async function refresh() {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
+    setItems(null); setObservedAt(null); setDurations([]);
+    const started = Date.now();
+    const elapsed: number[] = [];
+    const timed = <T,>(index: number, task: Promise<T>) => {
+      const tick = performance.now();
+      return task.finally(() => { elapsed[index] = Math.max(0, Math.round(performance.now() - tick)); });
+    };
     const tasks = [
       getHomeAssistantStatus(controller.signal).then((s) =>
         observation("Home Assistant", !s.configured ? "not_configured" : s.available ? "online" : "offline",
@@ -126,16 +140,18 @@ export function IntegrationHealthPanel({ ownerId }: { ownerId: string }) {
             `${dashboard.total} Hub camera record(s), ${dashboard.healthy} healthy stream(s); ` +
             (s.online ? "transport online." : "transport offline."))),
     ];
-    const settled = await Promise.allSettled(tasks);
+    const settled = await Promise.allSettled(tasks.map((task, index) => timed(index, task)));
     if (request.current !== controller) return;
     const entries = settled.map((value, index) =>
       value.status === "fulfilled"
         ? value.value
         : observation(NAMES[index], "unavailable", "Status request did not complete."));
     setItems(entries);
+    setObservedAt(started); setClock(Date.now()); setDurations(elapsed);
     setChecked(new Date().toLocaleString());
     setBusy(false);
   }
+  const current = observedAt !== null && clock >= observedAt && clock - observedAt <= 90_000;
   return (
     <section className="panel" aria-label="Integration health evidence">
       <h2>Build 068 — Integration health & safe recovery readiness</h2>
@@ -146,19 +162,21 @@ export function IntegrationHealthPanel({ ownerId }: { ownerId: string }) {
       <button type="button" disabled={busy} onClick={() => void refresh()}>
         {busy ? "Checking local integrations…" : "Check integration health"}
       </button>
-      {items ? (
+      {items && current ? (
         <>
           <p role="status">Checked from this client: {checked}. No changes made.</p>
           <ul aria-label="Live integration status">
-            {items.map((item) => (
+            {items.map((item, index) => (
               <li key={item.name}>
                 <strong>{item.name}: {item.state.replaceAll("_", " ")}</strong>
                 {" "}{item.detail}{" "}{item.nextStep}
+                <small> · Client status request: {durations[index] ?? "unknown"} ms (not network RTT)</small>
               </li>
             ))}
           </ul>
         </>
-      ) : <p>No status requests made in this session.</p>}
+      ) : <p>{items ? "Infrastructure status expired; check integration health again." : busy ? "Status check in progress." : "No status requests made in this session."}</p>}
+      <small>Build 434 · 90-second status snapshot. These are existing service readbacks, not LAN/WAN reachability, bandwidth, packet loss or a network scan.</small>
       <WindowsRuntimeEvidence285Panel />
       <MasterShellUptime303Panel />
       <MasterShellActivation304Panel />
