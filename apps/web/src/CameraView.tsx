@@ -92,9 +92,13 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
 
   useEffect(() => {
     const controller = new AbortController();
+    setState({ kind: "loading" });
+    setDashboard(null);
+    setTransport(null);
+    setSourceUrls({});
     void refresh(controller.signal);
-    return () => controller.abort();
-  }, []);
+    return () => { controller.abort(); requestGeneration.current++; };
+  }, [currentUser.id]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -103,7 +107,7 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
     }, 30_000);
     const tick = window.setInterval(() => setClock432(Date.now()), 1000);
     return () => { controller.abort(); requestGeneration.current++; window.clearInterval(timer); window.clearInterval(tick); };
-  }, []);
+  }, [currentUser.id]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -298,11 +302,11 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
 
       {dashboard ? (
         <section className="camera-summary" aria-label="Camera health summary">
-          <div><span>Total</span><strong>{dashboard.total}</strong></div>
-          <div><span>Enabled</span><strong>{dashboard.enabled}</strong></div>
-          <div><span>Configured</span><strong>{dashboard.configured}</strong></div>
-          <div><span>Healthy</span><strong>{dashboard.healthy}</strong></div>
-          <div><span>Needs attention</span><strong>{dashboard.attention}</strong></div>
+          <div><span>Total</span><strong>{currentDashboard?.total ?? "Unknown"}</strong></div>
+          <div><span>Enabled</span><strong>{currentDashboard?.enabled ?? "Unknown"}</strong></div>
+          <div><span>Configured</span><strong>{currentDashboard?.configured ?? "Unknown"}</strong></div>
+          <div><span>Healthy</span><strong>{currentDashboard?.healthy ?? "Unknown"}</strong></div>
+          <div><span>Needs attention</span><strong>{currentDashboard?.attention ?? "Unknown"}</strong></div>
         </section>
       ) : null}
 
@@ -342,7 +346,7 @@ export function CameraView({ currentUser }: { currentUser: AuthUser }) {
           </div>
           <p>Opening the other workspace closes any active video iframe. Only one workspace can stream at a time.</p>
           {cameraMode === "acceptance" ? (
-            <CameraPlaybackWorkbench cameras={state.cameras} dashboard={currentDashboard} transport={privateTransport}
+            <CameraPlaybackWorkbench key={currentUser.id} cameras={state.cameras} dashboard={currentDashboard} transport={privateTransport}
               canAdminister={canAdminister} onRefresh={refresh} />
           ) : (
             <CameraWallV2 cameras={state.cameras} dashboard={currentDashboard} transport={privateTransport} userId={currentUser.id} allowCompare={canAdminister} workshopOwner={currentUser.role === "owner"} />
