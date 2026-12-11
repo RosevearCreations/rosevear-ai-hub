@@ -291,8 +291,8 @@ class AutomationEventEngine:
                 executed += 1
             return executed
 
+    @staticmethod
     def _trigger_matches(
-        self,
         rule: RuleDefinition,
         event: StateEvent | MQTTEvent | FrigateEvent,
     ) -> bool:
@@ -372,8 +372,8 @@ class AutomationEventEngine:
             states[event.entity_id] = {**existing, "state": event.new_state}
         return states
 
+    @staticmethod
     def _conditions_match(
-        self,
         rule: RuleDefinition,
         states: dict[str, dict[str, Any]],
     ) -> bool:
