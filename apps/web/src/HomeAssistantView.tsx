@@ -26,6 +26,7 @@ import { SmartThings374 } from "./SmartThings374";
 import { HomeAssistantDiscoveryPanel } from "./HomeAssistantDiscoveryPanel";
 import { SceneDraftWorkbench } from "./SceneDraftWorkbench";
 import { HomeOperationsRoomsPanel } from "./HomeOperationsRoomsPanel";
+import { EnvironmentalMonitor434 } from "./EnvironmentalMonitor434";
 
 type LoadState =
   | { kind: "loading" }
@@ -34,6 +35,7 @@ type LoadState =
       status: HomeAssistantStatus;
       browser: HomeAssistantBrowserResponse | null;
       policy: HomeAssistantControlPolicy | null;
+      observedAt: number;
     }
   | { kind: "error"; message: string };
 
@@ -54,11 +56,12 @@ export function HomeAssistantView({ currentUser }: { currentUser: AuthUser }) {
   const canControl = currentUser.role !== "read_only";
 
   async function refresh(signal?: AbortSignal) {
+    const observedAt = Date.now();
     setLoadState({ kind: "loading" });
     try {
       const status = await getHomeAssistantStatus(signal);
       if (!status.available) {
-        setLoadState({ kind: "ready", status, browser: null, policy: null });
+        setLoadState({ kind: "ready", status, browser: null, policy: null, observedAt });
         return;
       }
       const [browser, policy] = await Promise.all([
@@ -66,7 +69,8 @@ export function HomeAssistantView({ currentUser }: { currentUser: AuthUser }) {
         getHomeAssistantControlPolicy(signal),
       ]);
       setSelectedAllowed(policy.allowed_entity_ids);
-      setLoadState({ kind: "ready", status, browser, policy });
+      if (signal?.aborted) return;
+      setLoadState({ kind: "ready", status, browser, policy, observedAt });
     } catch (caught: unknown) {
       if (caught instanceof DOMException && caught.name === "AbortError") return;
       setLoadState({
@@ -202,6 +206,8 @@ export function HomeAssistantView({ currentUser }: { currentUser: AuthUser }) {
       <DeviceCameraRecoveryPanel />
       {currentUser.role === "owner" && <HomeAssistantDiscoveryPanel />}
       <HomeOperationsRoomsPanel browser={browser} policy={policy} role={currentUser.role} />
+      {canAdminister && <EnvironmentalMonitor434 key={currentUser.id} browser={browser}
+        observedAt={loadState.kind === "ready" ? loadState.observedAt : null} /> }
 
       {loadState.kind === "loading" ? (
         <section className="panel" role="status">Checking Home Assistant…</section>
