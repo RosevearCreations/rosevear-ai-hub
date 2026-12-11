@@ -158,6 +158,12 @@ export interface OllamaModelsResponse {
 }
 
 export interface LocalModelHealthBudget {
+  budget435?: {
+    gpu: {state: string; adapters: {total_bytes: number; used_bytes: number; free_bytes: number; utilization_percent: number}[]};
+    request_timings_ms: Record<string, number>;
+    local_endpoint: boolean; inventory_complete: boolean; residency_complete: boolean;
+    routing_advice: {state: string; reserve_bytes: number; candidates: {name: string; resident: boolean; artifact_bytes: number; reason: string}[]};
+  };
   sampled_at_utc: string;
   inventory_state: "available" | "unavailable";
   ollama_version: string | null;

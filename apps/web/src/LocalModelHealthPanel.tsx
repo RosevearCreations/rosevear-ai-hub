@@ -11,6 +11,9 @@ export function LocalModelHealthPanel() {
   const [sample, setSample] = useState<LocalModelHealthBudget | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer); }, []);
   const request = useRef<AbortController | null>(null);
 
   useEffect(() => () => request.current?.abort(), []);
@@ -20,10 +23,11 @@ export function LocalModelHealthPanel() {
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
+    setSample(null);
     setError("");
     try {
       const response = await getLocalModelHealthBudget(controller.signal);
-      if (request.current === controller) setSample(response);
+      if (request.current === controller) { setSample(response); setClock(Date.now()); }
     } catch (reason) {
       if (controller.signal.aborted) return;
       setSample(null);
@@ -33,6 +37,9 @@ export function LocalModelHealthPanel() {
     }
   }
 
+  const stamped = Date.parse(sample?.sampled_at_utc ?? "");
+  const fresh = Number.isFinite(stamped) && clock >= stamped && clock - stamped <= 90_000;
+  const budget = sample?.budget435;
   return (
     <section className="panel" aria-label="Local AI model health and resource budget">
       <h2>Local AI model health &amp; resource budget</h2>
@@ -90,6 +97,17 @@ export function LocalModelHealthPanel() {
               {sample.host_budget.status === "attention" ? " Resource guidelines need review." : " Hub resource guidelines are within limits."}
             </p>
           ) : <p>Host RAM and workspace budget could not be sampled; capacity is unknown.</p>}
+          {budget && <section aria-label="Local model routing and GPU guidance">
+            <h3>Model selection &amp; shared-host resource guidance</h3>
+            {!fresh ? <p>Resource observation expired. Request a fresh sample before choosing a model.</p> : <>
+              <p>Windows host NVIDIA GPU: {budget.gpu.state.replaceAll("_", " ")}. This may not be the Ollama host if the configured endpoint is remote.</p>
+              {budget.gpu.adapters.map((gpu, index) => <p key={index}>Adapter {index + 1}: {gpu.utilization_percent}% utilization · {gibibytes(gpu.used_bytes)} used / {gibibytes(gpu.total_bytes)} total · {gibibytes(gpu.free_bytes)} free VRAM</p>)}
+              <p>Read request timings: {Object.entries(budget.request_timings_ms).map(([key, value]) => key.replaceAll("_", " ") + " " + value + " ms").join(" · ") || "Unknown"} (not generation speed).</p>
+              <p>Routing advisory: {budget.routing_advice.state.replaceAll("_", " ")}. Reserve {gibibytes(budget.routing_advice.reserve_bytes)} RAM for shared services.</p>
+              <ol>{budget.routing_advice.candidates.map(model => <li key={model.name}>{model.name} · {model.reason.replaceAll("_", " ")} · {gibibytes(model.artifact_bytes)} reported artifact</li>)}</ol>
+            </>}
+            <small>Advisory only: no model automatically selected, loaded, downloaded, or routed. Model capabilities, peak RAM/VRAM, and tokens per second remain unverified. The existing explicit smoke test is separate.</small>
+          </section>}
           <p>
             ⓘ On a shared Windows host, reserve RAM, storage and GPU headroom for Home Assistant, cameras and the Hub.
             Choose a smaller quantized model if resources are tight. Ollama artifact sizes do not predict peak working
