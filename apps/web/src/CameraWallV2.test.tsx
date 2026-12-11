@@ -199,3 +199,20 @@ test("Build 427 owner explicitly selects a distinct workshop pair and does not r
   await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(0));
   expect(screen.queryByRole("region", { name: "Workshop print observation setup" })).not.toBeInTheDocument();
 });
+
+
+test("432 stale or duplicate dashboard closes private video without automatic reopening", async () => {
+  mockPreferences();
+  const cameras = [camera(1)];
+  const { rerender } = render(<CameraWallV2 cameras={cameras} dashboard={dashboard()} transport={transport} userId={1} />);
+  await screen.findByRole("region", { name: "Hall camera group" });
+  fireEvent.click(screen.getByRole("button", { name: "Start private preview" }));
+  expect(document.querySelectorAll("iframe")).toHaveLength(1);
+  rerender(<CameraWallV2 cameras={cameras} dashboard={{ ...dashboard(), generated_at: new Date(Date.now() - 100_000).toISOString() }} transport={transport} userId={1} />);
+  await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(0));
+  rerender(<CameraWallV2 cameras={cameras} dashboard={dashboard()} transport={transport} userId={1} />);
+  expect(document.querySelectorAll("iframe")).toHaveLength(0);
+  const duplicate = dashboard(); duplicate.cameras.push(duplicate.cameras[0]);
+  rerender(<CameraWallV2 cameras={cameras} dashboard={duplicate} transport={transport} userId={1} />);
+  expect(screen.getByRole("button", { name: "Start private preview" })).toBeDisabled();
+});
