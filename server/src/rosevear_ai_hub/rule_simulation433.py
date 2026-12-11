@@ -23,9 +23,7 @@ from rosevear_ai_hub.event_engine import (
 from rosevear_ai_hub.models import AppSetting, ToolRecord
 from rosevear_ai_hub.tool_registry import ToolRiskLevel
 
-EntityId = Annotated[
-    str, Field(min_length=3, max_length=255, pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")
-]
+EntityId = Annotated[str, Field(min_length=3, max_length=255, pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")]
 State = Annotated[str, Field(max_length=255)]
 ShortLabel = Annotated[str, Field(min_length=1, max_length=160)]
 
