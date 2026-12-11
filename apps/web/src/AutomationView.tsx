@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AutomationOperationsConsole } from "./AutomationOperationsConsole";
 import { AutomationSequencing376 } from "./AutomationSequencing376";
+import { RuleSimulation433 } from "./RuleSimulation433";
 
 import {
   applyAutomationChange,
@@ -240,6 +241,7 @@ export function AutomationView() {
         onChanged={refresh}
       />
 
+      {loadState === "ready" && <RuleSimulation433 rules={automations} />}
       <section className="automation-layout">
         <article className="panel automation-author">
           <h2>AI-assisted rule authoring</h2>
