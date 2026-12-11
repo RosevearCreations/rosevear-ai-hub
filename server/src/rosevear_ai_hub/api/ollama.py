@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from time import perf_counter
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -15,6 +17,7 @@ from rosevear_ai_hub.integrations.ollama import (
     OllamaTimeoutError,
     OllamaUnavailableError,
 )
+from rosevear_ai_hub.local_model_budget435 import local_advice435, sample_gpu435
 from rosevear_ai_hub.models import User
 from rosevear_ai_hub.resource_budget import collect_resource_snapshot
 from rosevear_ai_hub.schemas import (
@@ -60,9 +63,17 @@ async def ollama_health_budget(
     version: str | None = None
     inventory_state = "unavailable"
     residency_state = "unknown"
+    inventory_complete = False
+    residency_complete = False
+    timings = {}
     try:
+        tick = perf_counter()
         version = await client.version()
+        timings["version_ms"] = round((perf_counter() - tick) * 1000, 1)
+        tick = perf_counter()
         raw_models = await client.models()
+        timings["inventory_ms"] = round((perf_counter() - tick) * 1000, 1)
+        inventory_complete = len(raw_models) <= 100
         models = [
             {
                 "name": entry.name,
@@ -74,7 +85,10 @@ async def ollama_health_budget(
         ]
         inventory_state = "available"
         try:
+            tick = perf_counter()
             raw_resident = await client.running_models()
+            timings["residency_ms"] = round((perf_counter() - tick) * 1000, 1)
+            residency_complete = len(raw_resident) <= 100
             resident = [
                 {
                     "name": str(item.get("name") or item.get("model") or "unknown")[:160],
@@ -94,6 +108,17 @@ async def ollama_health_budget(
     except (OSError, RuntimeError):
         host = None
 
+    gpu = await asyncio.to_thread(sample_gpu435)
+    endpoint = urlsplit(getattr(client, "base_url", ""))
+    local_endpoint = endpoint.hostname in {"127.0.0.1", "::1", "localhost"}
+    advice = local_advice435(
+        models,
+        resident,
+        host,
+        inventory_complete=inventory_complete,
+        residency_complete=residency_complete,
+        local_endpoint=local_endpoint,
+    )
     total_model_bytes = sum(item["size_bytes"] or 0 for item in models)
     return {
         "sampled_at_utc": datetime.now(UTC).isoformat(),
@@ -112,6 +137,14 @@ async def ollama_health_budget(
         "probe_duration_ms": round((perf_counter() - started) * 1000, 1),
         "probe_kind": "version_tags_ps_only_no_generation",
         "host_budget": host,
+        "budget435": {
+            "gpu": gpu,
+            "request_timings_ms": timings,
+            "local_endpoint": local_endpoint,
+            "inventory_complete": inventory_complete,
+            "residency_complete": residency_complete,
+            "routing_advice": advice,
+        },
         "automatic_downloads": False,
         "automatic_reconfiguration": False,
         "no_background_polling": True,
