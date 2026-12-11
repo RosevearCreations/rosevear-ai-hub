@@ -61,5 +61,7 @@ export function cameraBinding(camera: CameraRecord): string {
 
 export function cameraDashboardCurrent432(dashboard: CameraDashboard | null, now: number): boolean {
   const stamp = Date.parse(dashboard?.generated_at ?? "");
-  return Number.isFinite(stamp) && stamp <= now + 30_000 && now - stamp <= 90_000;
+  return !!dashboard && Array.isArray(dashboard.cameras) &&
+    new Set(dashboard.cameras.map(row => row.camera_id)).size === dashboard.cameras.length &&
+    Number.isFinite(stamp) && stamp <= now + 30_000 && now - stamp <= 90_000;
 }
