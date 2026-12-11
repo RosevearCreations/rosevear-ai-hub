@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { HomeAssistantBrowserResponse, MQTTStatus, MQTTTopicExplorer } from "./api";
-import { radioProvenance431 } from "./radioProvenance431";
+import { radioProvenance431 } from "./radioProvenanceModel431";
 export function RadioProvenance431({ ha, status, explorer, observedAt }: {
   ha: HomeAssistantBrowserResponse | null; status: MQTTStatus;
   explorer: MQTTTopicExplorer | null; observedAt: number;

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { HomeAssistantBrowserResponse, MQTTStatus, MQTTTopicExplorer } from "./api";
-import { radioProvenance431 } from "./radioProvenance431";
+import { radioProvenance431 } from "./radioProvenanceModel431";
 test("431 distinguishes explicit platforms, retained bridge messages and expired observations", () => {
   const now = Date.parse("2026-12-11T12:00:00Z");
   const ha = { entities: [
