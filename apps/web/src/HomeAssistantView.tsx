@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   controlHomeAssistantEntity,
@@ -36,6 +36,7 @@ type LoadState =
       browser: HomeAssistantBrowserResponse | null;
       policy: HomeAssistantControlPolicy | null;
       observedAt: number;
+      observedUserId: number;
     }
   | { kind: "error"; message: string };
 
@@ -50,6 +51,7 @@ export function HomeAssistantView({ currentUser }: { currentUser: AuthUser }) {
   const [policyBusy, setPolicyBusy] = useState(false);
   const [controlBusy, setControlBusy] = useState("");
   const [actionMessage, setActionMessage] = useState("");
+  const generation434 = useRef(0);
 
   const canAdminister =
     currentUser.role === "owner" || currentUser.role === "administrator";
@@ -57,22 +59,25 @@ export function HomeAssistantView({ currentUser }: { currentUser: AuthUser }) {
 
   async function refresh(signal?: AbortSignal) {
     const observedAt = Date.now();
+    const generation = ++generation434.current;
     setLoadState({ kind: "loading" });
     try {
       const status = await getHomeAssistantStatus(signal);
+      if (signal?.aborted || generation !== generation434.current) return;
       if (!status.available) {
-        setLoadState({ kind: "ready", status, browser: null, policy: null, observedAt });
+        setLoadState({ kind: "ready", status, browser: null, policy: null, observedAt, observedUserId: currentUser.id });
         return;
       }
       const [browser, policy] = await Promise.all([
         getHomeAssistantBrowser(signal),
         getHomeAssistantControlPolicy(signal),
       ]);
+      if (signal?.aborted || generation !== generation434.current) return;
       setSelectedAllowed(policy.allowed_entity_ids);
-      if (signal?.aborted) return;
-      setLoadState({ kind: "ready", status, browser, policy, observedAt });
+      setLoadState({ kind: "ready", status, browser, policy, observedAt, observedUserId: currentUser.id });
     } catch (caught: unknown) {
-      if (caught instanceof DOMException && caught.name === "AbortError") return;
+      if (signal?.aborted || generation !== generation434.current ||
+        (caught instanceof DOMException && caught.name === "AbortError")) return;
       setLoadState({
         kind: "error",
         message: caught instanceof Error ? caught.message : "Unable to load Home Assistant.",
@@ -83,8 +88,8 @@ export function HomeAssistantView({ currentUser }: { currentUser: AuthUser }) {
   useEffect(() => {
     const controller = new AbortController();
     void refresh(controller.signal);
-    return () => controller.abort();
-  }, []);
+    return () => { controller.abort(); generation434.current++; };
+  }, [currentUser.id]);
 
   const browser = loadState.kind === "ready" ? loadState.browser : null;
   const policy = loadState.kind === "ready" ? loadState.policy : null;
@@ -206,8 +211,8 @@ export function HomeAssistantView({ currentUser }: { currentUser: AuthUser }) {
       <DeviceCameraRecoveryPanel />
       {currentUser.role === "owner" && <HomeAssistantDiscoveryPanel />}
       <HomeOperationsRoomsPanel browser={browser} policy={policy} role={currentUser.role} />
-      {canAdminister && <EnvironmentalMonitor434 key={currentUser.id} browser={browser}
-        observedAt={loadState.kind === "ready" ? loadState.observedAt : null} /> }
+      {canAdminister && <EnvironmentalMonitor434 key={currentUser.id} browser={loadState.kind === "ready" && loadState.observedUserId === currentUser.id ? browser : null}
+        observedAt={loadState.kind === "ready" && loadState.observedUserId === currentUser.id ? loadState.observedAt : null} /> }
 
       {loadState.kind === "loading" ? (
         <section className="panel" role="status">Checking Home Assistant…</section>
