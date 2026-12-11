@@ -2,6 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from rosevear_ai_hub.database import build_engine
+from rosevear_ai_hub.knowledge.citations import page_citation_spans
 from rosevear_ai_hub.knowledge.indexing import KnowledgeIndexingService
 from rosevear_ai_hub.knowledge.vector_store import SQLAlchemyVectorStore
 from rosevear_ai_hub.models import (
@@ -100,3 +101,28 @@ async def test_indexing_empty_extracted_text_marks_no_text(tmp_path) -> None:
         assert result.chunk_count == 0
         assert result.dimensions is None
         assert session.scalars(select(KnowledgeChunk)).all() == []
+
+
+async def test_436_ocr_index_keeps_page_boundaries_and_offsets(tmp_path) -> None:
+    engine = build_engine(f"sqlite:///{tmp_path / 'ocr-index.db'}")
+    Base.metadata.create_all(engine)
+    service = KnowledgeIndexingService(
+        embed=fake_embed,
+        vector_store=SQLAlchemyVectorStore(),
+        embedding_provider="ollama",
+        embedding_model="test-embed",
+        chunk_characters=180,
+        chunk_overlap_characters=30,
+        embedding_batch_size=2,
+    )
+    text, spans = page_citation_spans(["First page", "", "Third page"])
+    with Session(engine) as session:
+        document = seed_document(session, text)
+        document.metadata_json = {"ocr436": {"kind": "reviewed"}, "citation_spans": spans}
+        session.commit()
+        result = await service.index_document(session, document)
+        chunks = session.scalars(select(KnowledgeChunk).order_by(KnowledgeChunk.ordinal)).all()
+        assert result.chunk_count == 2
+        assert [chunk.text for chunk in chunks] == ["First page", "Third page"]
+        assert [chunk.citation_metadata["page"] for chunk in chunks] == [1, 3]
+        assert all(text[chunk.start_char : chunk.end_char] == chunk.text for chunk in chunks)
