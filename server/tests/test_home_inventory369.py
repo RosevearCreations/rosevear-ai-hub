@@ -265,3 +265,43 @@ def test_owner_only_read_capture_and_claim(tmp_path):
         ).status_code
         == 403
     )
+
+
+def test_430_commissioning_is_snapshot_bound_and_review_only(tmp_path):
+    client, _, ha = setup(tmp_path)
+    base = "/api/v1/home-inventory-369"
+    data = client.post(base + "/capture").json()
+    device = next(row for row in data["identities"] if row["sourceId"] == "device-1")
+    route = f"{base}/devices/{device['id']}/commission430"
+    body = {
+        "expected_revision": device["revision"],
+        "expected_review_revision": 0,
+        "decision": "reviewed",
+        "observed_room": "workshop",
+        "identity_reviewed": True,
+        "room_reviewed": True,
+        "operation_not_authorized": True,
+    }
+    assert client.post(route, json=body).status_code == 409
+    claim = client.put(
+        base + "/claim",
+        json={
+            "identity_id": device["id"],
+            "expected_revision": device["revision"],
+            "decision": "claimed",
+        },
+    )
+    assert claim.status_code == 200
+    body["expected_revision"] += 1
+    assert client.post(route, json={**body, "observed_room": "kitchen"}).status_code == 409
+    saved = client.post(route, json=body)
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["review_effective_for_snapshot"] is True
+    assert saved.json()["physical_commissioning_verified"] is False
+    assert saved.json()["control_authorized"] is False
+    assert client.post(route, json=body).status_code == 409
+    ha.registry["devices"][0]["area_id"] = "kitchen"
+    assert client.post(base + "/capture").status_code == 200
+    assert client.get(route).json()["review_effective_for_snapshot"] is False
+    assert client.post(route, json=body).status_code == 409
+    assert TestClient(client.app).get(route).status_code == 401

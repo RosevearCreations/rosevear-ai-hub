@@ -3879,6 +3879,24 @@ export function reviewHomeIdentity369(
 }
 
 
+export type CommissionInput430 = {
+  expected_revision: number; expected_review_revision: number;
+  decision: "reviewed" | "investigate"; observed_room: string;
+  identity_reviewed: boolean; room_reviewed: boolean; operation_not_authorized: true;
+};
+export type CommissionReport430 = {
+  identity_id: number; source_revision: number; source_area: string;
+  snapshot_fresh: boolean; review_revision: number;
+  decision: CommissionInput430 | null; review_effective_for_snapshot: boolean; blockers: string[];
+  history: {revision: number; at: string; decision: string}[];
+};
+export function getCommission430(id: number, signal?: AbortSignal) {
+  return authJson<CommissionReport430>("GET", `/api/v1/home-inventory-369/devices/${id}/commission430`, undefined, signal);
+}
+export function saveCommission430(id: number, body: CommissionInput430, signal?: AbortSignal) {
+  return authJson<CommissionReport430>("POST", `/api/v1/home-inventory-369/devices/${id}/commission430`, body, signal);
+}
+
 // Build 370: signed printer-PC source report; owner read-only.
 export type WorkshopGateway370Report = {
   schema: "rosevear.hub.workshop-report.v370";

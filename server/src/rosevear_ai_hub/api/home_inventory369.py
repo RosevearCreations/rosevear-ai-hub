@@ -10,12 +10,12 @@ from __future__ import annotations
 import asyncio
 import re
 import unicodedata
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from rosevear_ai_hub.api.home_assistant import HomeAssistantRuntimeDependency
@@ -24,6 +24,7 @@ from rosevear_ai_hub.auth import require_roles
 from rosevear_ai_hub.database import get_session
 from rosevear_ai_hub.integrations.home_assistant import HomeAssistantError
 from rosevear_ai_hub.models import (
+    AuditEvent,
     DeviceRegistryAnnotation,
     HomeInventoryChange369,
     HomeInventoryIdentity369,
@@ -440,3 +441,157 @@ def claim(payload: ClaimInput, _owner: Owner, db: DB) -> dict[str, Any]:
     )
     db.commit()
     return _report(db)
+
+
+_COMMISSION430 = "ha430.device.commissioning_review"
+
+
+class CommissionInput430(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_revision: int = Field(ge=1)
+    expected_review_revision: int = Field(ge=0)
+    decision: Literal["reviewed", "investigate"]
+    observed_room: str = Field(default="", max_length=120)
+    identity_reviewed: bool
+    room_reviewed: bool
+    operation_not_authorized: Literal[True]
+
+
+def _device430(db: Session, identity_id: int) -> HomeInventoryIdentity369:
+    row = db.get(HomeInventoryIdentity369, identity_id)
+    if row is None or row.source != "ha_device":
+        raise HTTPException(status_code=404, detail="Select an exact HA device record.")
+    return row
+
+
+def _utc430(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _commission430(db: Session, row: HomeInventoryIdentity369) -> dict[str, Any]:
+    latest = db.scalar(
+        select(HomeInventorySnapshot369).order_by(HomeInventorySnapshot369.id.desc()).limit(1)
+    )
+    fresh = bool(
+        latest
+        and row.last_snapshot_id == latest.id
+        and row.last_source_seen_at is not None
+        and timedelta(0) <= datetime.now(UTC) - _utc430(latest.captured_at)
+        <= timedelta(minutes=15)
+        and row.presence != "missing_from_registry"
+    )
+    history = list(
+        db.scalars(
+            select(AuditEvent)
+            .where(
+                AuditEvent.event_type == _COMMISSION430,
+                AuditEvent.object_type == "home_inventory",
+                AuditEvent.object_id == str(row.id),
+            )
+            .order_by(AuditEvent.id.desc())
+            .limit(10)
+        )
+    )
+    event = history[0] if history else None
+    review = event.sanitized_arguments if event else None
+    duplicates = _flagged_duplicate_names(
+        list(
+            db.scalars(
+                select(HomeInventoryIdentity369)
+                .where(HomeInventoryIdentity369.source == "ha_device")
+                .order_by(HomeInventoryIdentity369.id)
+                .limit(LIMIT + 1)
+            )
+        )
+    )
+    blockers = []
+    if not fresh:
+        blockers.append("snapshot_stale_or_missing")
+    if row.claim != "claimed":
+        blockers.append("owner_claim_required")
+    if row.presence != "reported":
+        blockers.append("reported_entity_state_required")
+    if not row.area_id:
+        blockers.append("source_area_required")
+    if row.id in duplicates:
+        blockers.append("duplicate_name_review")
+    effective = (
+        not blockers
+        and isinstance(review, dict)
+        and review.get("expected_revision") == row.revision
+        and review.get("decision") == "reviewed"
+        and review.get("observed_room") == row.area_id
+        and review.get("identity_reviewed") is True
+        and review.get("room_reviewed") is True
+    )
+    return {
+        "identity_id": row.id,
+        "source_id": row.source_id,
+        "source_revision": row.revision,
+        "source_area": row.area_id,
+        "snapshot_fresh": fresh,
+        "review_revision": event.id if event else 0,
+        "decision": review if isinstance(review, dict) else None,
+        "review_effective_for_snapshot": effective,
+        "blockers": blockers,
+        "history": [
+            {
+                "revision": item.id,
+                "at": item.created_at.isoformat(),
+                "decision": item.sanitized_arguments.get("decision"),
+            }
+            for item in history
+            if isinstance(item.sanitized_arguments, dict)
+        ],
+        "physical_commissioning_verified": False,
+        "provider_writes": 0,
+        "control_authorized": False,
+    }
+
+
+@router.get("/devices/{identity_id}/commission430")
+def get_commission430(identity_id: int, _owner: Owner, db: DB, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return _commission430(db, _device430(db, identity_id))
+
+
+@router.post("/devices/{identity_id}/commission430", status_code=201)
+def save_commission430(identity_id: int, body: CommissionInput430, actor: Owner, db: DB) -> dict:
+    row = _device430(db, identity_id)
+    changed = db.execute(
+        update(HomeInventoryIdentity369)
+        .where(
+            HomeInventoryIdentity369.id == identity_id,
+            HomeInventoryIdentity369.revision == body.expected_revision,
+        )
+        .values(revision=HomeInventoryIdentity369.revision)
+    )
+    if changed.rowcount != 1:
+        raise HTTPException(status_code=409, detail="Refresh the current device inventory.")
+    db.refresh(row)
+    report = _commission430(db, row)
+    if body.expected_review_revision != report["review_revision"]:
+        raise HTTPException(status_code=409, detail="Refresh the current owner review.")
+    if body.observed_room and _clean(body.observed_room, size=120) != body.observed_room:
+        raise HTTPException(status_code=422, detail="Use the exact source room ID.")
+    if body.decision == "reviewed" and (
+        report["blockers"]
+        or not body.identity_reviewed
+        or not body.room_reviewed
+        or body.observed_room != row.area_id
+    ):
+        raise HTTPException(
+            status_code=409, detail="Resolve commissioning checks before recording review."
+        )
+    record_audit_event(
+        db,
+        actor_user_id=actor.id,
+        event_type=_COMMISSION430,
+        object_type="home_inventory",
+        object_id=str(row.id),
+        action="owner_review_only",
+        arguments=body.model_dump(),
+        result={"ok": True, "provider_writes": 0, "control_authorized": False},
+    )
+    db.commit()
+    return _commission430(db, row)
