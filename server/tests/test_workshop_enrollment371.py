@@ -146,3 +146,55 @@ def test_forged_pnp_proof_is_rejected(tmp_path, monkeypatch):
     fake = envelope(key, "d" * 32)
     fake["payload"]["devices"][0]["proof"] = "owner_note"
     assert client.post("/api/v1/workshop-gateway-370/receipt", json=fake).status_code == 403
+
+
+def test_425_passport_owner_mapping_revisions_and_port_change(tmp_path, monkeypatch):
+    client, sessions, key = prepared(tmp_path, monkeypatch)
+    first = client.post(
+        "/api/v1/workshop/equipment",
+        json={"project_key": "dnd", "name": "Printer", "equipment_type": "3D printer"},
+    ).json()["id"]
+    second = client.post(
+        "/api/v1/workshop/equipment",
+        json={"project_key": "dnd", "name": "Other printer", "equipment_type": "3D printer"},
+    ).json()["id"]
+    prefix = "/api/v1/workshop-enrollment-371/equipment"
+    route = f"{prefix}/{first}/passport425"
+    payload = {
+        "expected_revision": 0,
+        "mapping": "usb_interface",
+        "interface_id": "usb-" + "a" * 20,
+        "manual_reference": "Ender manual.pdf",
+        "owner_confirmed": True,
+    }
+    assert client.post(route, json=payload).status_code == 409
+    for nonce in ("a" * 32, "b" * 32):
+        receipt = envelope(key, nonce)
+        assert client.post("/api/v1/workshop-gateway-370/receipt", json=receipt).status_code == 202
+    saved = client.post(route, json=payload)
+    assert saved.status_code == 201, saved.text
+    report = saved.json()
+    assert report["state"] == "OWNER_MAPPING_REGISTRY_CORROBORATED"
+    assert report["physical_identity_verified"] is False
+    assert client.post(route, json=payload).status_code == 409
+    assert client.post(f"{prefix}/{second}/passport425", json=payload).status_code == 409
+    receipt = envelope(key, "c" * 32, port="COM8")
+    assert client.post("/api/v1/workshop-gateway-370/receipt", json=receipt).status_code == 202
+    assert client.get(route).json()["state"] == "SOURCE_UNAVAILABLE_OR_CHANGED_REVIEW"
+    network = {
+        "expected_revision": report["revision"],
+        "mapping": "network_manual",
+        "network_address": "192.168.1.20",
+        "owner_confirmed": True,
+    }
+    assert client.post(route, json={**network, "network_address": "8.8.8.8"}).status_code == 422
+    saved = client.post(route, json=network)
+    assert saved.status_code == 201
+    assert saved.json()["state"] == "OWNER_NETWORK_REFERENCE_UNPROBED"
+    assert len(saved.json()["history"]) == 2
+    assert not saved.json()["connection_verified"]
+    assert TestClient(client.app).get(route).status_code == 401
+    with sessions() as db:
+        from rosevear_ai_hub.models import WorkshopEquipment
+
+        assert db.get(WorkshopEquipment, first).readiness_status == "unverified"
