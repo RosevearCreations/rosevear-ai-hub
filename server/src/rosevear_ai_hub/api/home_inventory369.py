@@ -476,8 +476,7 @@ def _commission430(db: Session, row: HomeInventoryIdentity369) -> dict[str, Any]
         latest
         and row.last_snapshot_id == latest.id
         and row.last_source_seen_at is not None
-        and timedelta(0) <= datetime.now(UTC) - _utc430(latest.captured_at)
-        <= timedelta(minutes=15)
+        and timedelta(0) <= datetime.now(UTC) - _utc430(latest.captured_at) <= timedelta(minutes=15)
         and row.presence != "missing_from_registry"
     )
     history = list(
