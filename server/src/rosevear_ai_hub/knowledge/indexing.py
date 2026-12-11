@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from sqlalchemy import delete
@@ -60,11 +60,7 @@ class KnowledgeIndexingService:
         session: Session,
         document: KnowledgeDocument,
     ) -> IndexingResult:
-        chunks = chunk_text(
-            document.extracted_text,
-            max_characters=self.chunk_characters,
-            overlap_characters=self.chunk_overlap_characters,
-        )
+        chunks = self._document_chunks436(document)
 
         self._replace_chunks(session, document, chunks)
 
@@ -137,6 +133,32 @@ class KnowledgeIndexingService:
             embedding_model=self.embedding_model,
             dimensions=dimensions,
             status=document.status,
+        )
+
+    def _document_chunks436(self, document: KnowledgeDocument) -> list[TextChunk]:
+        metadata = document.metadata_json
+        if isinstance(metadata, dict) and metadata.get("ocr436"):
+            result = []
+            for span in metadata["citation_spans"]:
+                offset = span["start_char"]
+                for chunk in chunk_text(
+                    document.extracted_text[offset : span["end_char"]],
+                    max_characters=self.chunk_characters,
+                    overlap_characters=self.chunk_overlap_characters,
+                ):
+                    result.append(
+                        replace(
+                            chunk,
+                            ordinal=len(result),
+                            start_char=chunk.start_char + offset,
+                            end_char=chunk.end_char + offset,
+                        )
+                    )
+            return result
+        return chunk_text(
+            document.extracted_text,
+            max_characters=self.chunk_characters,
+            overlap_characters=self.chunk_overlap_characters,
         )
 
     def _replace_chunks(
