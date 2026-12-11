@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { EquipmentPassport425 } from "./EquipmentPassport425";
 
 import {
   getWorkshopEnrollment371,
@@ -18,6 +19,7 @@ export function WorkshopEnrollment371({ role }: { role: AuthRole }) {
       setReport(await getWorkshopEnrollment371());
       setError("");
     } catch (caught) {
+      setReport(null);
       setError(caught instanceof Error ? caught.message : "Printer PC enrollment unavailable.");
     } finally {
       setBusy(false);
@@ -70,6 +72,7 @@ export function WorkshopEnrollment371({ role }: { role: AuthRole }) {
       <p>For the two Ender 5 Pro cameras, start the optional local-only viewer on the printer PC;
         camera pictures are not sent to the AI Hub. The viewer uses only one camera at a time
         and does not touch the printer serial port.</p>
+      {report.identityReview && <EquipmentPassport425 report={report} />}
       {report.identityReview && <div role="region" aria-label="Equipment identity review">
         <h3>Equipment identity review</h3>
         <p>Registered equipment and Windows interfaces remain separate. Matching names are suggestions only;

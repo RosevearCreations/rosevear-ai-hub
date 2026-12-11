@@ -117,6 +117,36 @@ async function githubJson(url, token) {
   return response.json();
 }
 
+/** Retry only publication lag, never a failed, duplicate or malformed gate. */
+export async function readPublishedGates425(read, requiredResults, pause, attempts = 7) {
+  for (const name of REQUIRED_GATES_254) {
+    assert.equal(requiredResults?.[name]?.result, "success", `Required gate ${name} not successful`);
+  }
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const { run, page } = await read();
+    assert.ok(Array.isArray(page.jobs) && Number.isInteger(page.total_count) &&
+      page.total_count <= 100 && page.total_count === page.jobs.length,
+      "All jobs must fit one verified page");
+    let pending = false;
+    for (const name of REQUIRED_GATES_254) {
+      const rows = page.jobs.filter(job => job.name === name);
+      assert.ok(rows.length <= 1, `Duplicate independent ${name} job`);
+      if (!rows.length) { pending = true; continue; }
+      const job = rows[0];
+      if (job.status === "completed") {
+        assert.equal(job.conclusion, "success", `Required gate ${name} failed`);
+      } else {
+        assert.ok(job.conclusion == null && ["queued", "in_progress", "waiting", "pending"].includes(job.status),
+          `Unexpected independent ${name} job state`);
+        pending = true;
+      }
+    }
+    if (!pending) return { run, page };
+    if (attempt < attempts) await pause(5000);
+  }
+  throw new Error("Required independent jobs not published within bounded readback window");
+}
+
 async function main() {
   const env = process.env;
   assert.match(env.GITHUB_REPOSITORY || "", /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
@@ -125,17 +155,21 @@ async function main() {
   assert.ok(env.GITHUB_STEP_SUMMARY, "GitHub summary destination is required");
   const api = (env.GITHUB_API_URL || "https://api.github.com").replace(/\/$/, "");
   const resource = `${api}/repos/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
-  const [run, page] = await Promise.all([
-    githubJson(resource, env.GITHUB_TOKEN),
-    githubJson(`${resource}/jobs?per_page=100`, env.GITHUB_TOKEN),
-  ]);
-  assert.equal(String(run.id), env.GITHUB_RUN_ID, "Run identity mismatch");
-  assert.equal(run.repository?.full_name, env.GITHUB_REPOSITORY, "Repository identity mismatch");
-  assert.ok(page.total_count <= 100, "All jobs must fit one verified page");
+
+  const requiredResults = JSON.parse(env.CI_REQUIRED_RESULTS || "null");
+  const { run, page } = await readPublishedGates425(async () => {
+    const [run, page] = await Promise.all([
+      githubJson(resource, env.GITHUB_TOKEN),
+      githubJson(`${resource}/jobs?per_page=100`, env.GITHUB_TOKEN),
+    ]);
+    assert.equal(String(run.id), env.GITHUB_RUN_ID, "Run identity mismatch");
+    assert.equal(run.repository?.full_name, env.GITHUB_REPOSITORY, "Repository identity mismatch");
+    return { run, page };
+  }, requiredResults, ms => new Promise(resolve => setTimeout(resolve, ms)));
   const result = summarizeRun254({
     run,
     jobs: page.jobs,
-    requiredResults: JSON.parse(env.CI_REQUIRED_RESULTS || "null"),
+    requiredResults,
     eventName: env.GITHUB_EVENT_NAME,
     ref: env.GITHUB_REF,
     baseRef: env.GITHUB_BASE_REF,
