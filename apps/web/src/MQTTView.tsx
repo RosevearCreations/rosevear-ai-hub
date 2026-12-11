@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { X10BridgeFeasibility } from "./X10BridgeFeasibility";
+import { RadioProvenance431 } from "./RadioProvenance431";
 
 import {
   getDeviceRegistryReviews,
@@ -13,6 +14,7 @@ import {
   type AuthUser,
   type DeviceRegistryMatchReview,
   type HomeAssistantDevice,
+  type HomeAssistantBrowserResponse,
   type MQTTPublishPreview,
   type MQTTStatus,
   type MQTTTopicExplorer,
@@ -21,7 +23,8 @@ import {
 type LoadState =
   | { kind: "loading" }
   | { kind: "ready"; status: MQTTStatus; explorer: MQTTTopicExplorer | null;
-      matches: DeviceRegistryMatchReview[]; devices: HomeAssistantDevice[]; explorerError: string }
+      matches: DeviceRegistryMatchReview[]; devices: HomeAssistantDevice[]; explorerError: string;
+      ha: HomeAssistantBrowserResponse | null; observedAt: number }
   | { kind: "error"; message: string };
 
 export function MQTTView({ currentUser }: { currentUser: AuthUser }) {
@@ -43,6 +46,7 @@ export function MQTTView({ currentUser }: { currentUser: AuthUser }) {
   const canReview = currentUser.role === "owner" || currentUser.role === "administrator";
 
   async function refresh(signal?: AbortSignal) {
+    const observedAt = Date.now();
     setLoadState({ kind: "loading" });
     try {
       const status = await getMQTTStatus(signal);
@@ -52,7 +56,8 @@ export function MQTTView({ currentUser }: { currentUser: AuthUser }) {
         getHomeAssistantBrowser(signal),
       ]) : [];
       setLoadState({
-        kind: "ready", status,
+        kind: "ready", status, observedAt,
+        ha: ha?.status === "fulfilled" ? ha.value : null,
         explorer: topics?.status === "fulfilled" ? topics.value : null,
         matches: registry?.status === "fulfilled" ? registry.value.matches ?? [] : [],
         devices: ha?.status === "fulfilled" ? ha.value.devices ?? [] : [],
@@ -191,6 +196,7 @@ export function MQTTView({ currentUser }: { currentUser: AuthUser }) {
       <X10BridgeFeasibility mqttAvailable={loadState.status.available}
         observedTopics={canReview && loadState.explorer ? topicRows.length : null} canReview={canReview} />
 
+      {canReview && <RadioProvenance431 ha={loadState.ha} status={loadState.status} explorer={loadState.explorer} observedAt={loadState.observedAt} />}
       <section className="dashboard-grid" aria-label="MQTT status">
         <article className="panel">
           <h2>Connection</h2>
