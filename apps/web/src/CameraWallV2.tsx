@@ -5,7 +5,7 @@ import {
   type CameraDashboard, type CameraRecord, type CameraWallPreferences,
   type DeviceRegistryAnnotation, type Go2RTCStatus,
 } from "./api";
-import { assessPrivatePlayback, cameraBinding } from "./cameraPlaybackReview";
+import { assessPrivatePlayback, cameraBinding, cameraDashboardCurrent432 } from "./cameraPlaybackReview";
 import { cameraWallHealthReview } from "./cameraWallHealthReview";
 import { PrintObservation427 } from "./PrintObservation427";
 
@@ -112,7 +112,7 @@ export function CameraWallV2({ cameras, dashboard, transport, userId, allowCompa
   const activeHealth = active ? healthById.get(active.id) : undefined;
   // A failed dashboard transport observation is a playback HOLD even when a
   // previous go2rtc status read still said online.
-  const safeTransport = dashboard?.transport_online === false ? null : transport;
+  const safeTransport = cameraDashboardCurrent432(dashboard, clock) && dashboard?.transport_online === true ? transport : null;
   const activePlayback = active ? assessPrivatePlayback(
     active, activeHealth, safeTransport, window.location.hostname, dashboard?.stale_after_seconds ?? 300, clock,
   ) : null;

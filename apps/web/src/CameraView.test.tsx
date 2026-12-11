@@ -35,7 +35,7 @@ function camera(overrides: Partial<CameraRecord> = {}): CameraRecord {
 function dashboard(cameraId = 1, health = "unconfigured", viewerUrl: string | null = null) {
   const freshProbe = new Date().toISOString();
   return {
-    generated_at: "2026-10-09T10:01:00Z",
+    generated_at: new Date().toISOString(),
     stale_after_seconds: 300,
     transport_online: true,
     transport_version: "1.9.14",

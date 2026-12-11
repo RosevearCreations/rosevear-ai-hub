@@ -1,4 +1,4 @@
-import type { CameraHealthItem, CameraRecord, Go2RTCStatus } from "./api";
+import type { CameraDashboard, CameraHealthItem, CameraRecord, Go2RTCStatus } from "./api";
 
 /** This is a local-browser safety check, never a substitute for server authorization. */
 export function assessPrivatePlayback(
@@ -21,7 +21,7 @@ export function assessPrivatePlayback(
   }
   if (!health || health.camera_id !== camera.id || !health.enabled || !health.configured) return hold("Current camera registry and health identity are required.");
   if (!forProbe) {
-    if (health.health !== "healthy") return hold("A successful camera health probe is required.");
+    if (health.health !== "healthy" || health.last_probe_status !== "online") return hold("A successful camera health probe is required.");
     const lastProbe = Date.parse(health.last_probe_at ?? "");
     if (!Number.isFinite(lastProbe) || lastProbe > now + 30_000 || now - lastProbe > Math.min(staleAfterSeconds, 300) * 1000) {
       return hold("The last probe is missing, expired, or future-dated. Recheck this camera.");
@@ -33,9 +33,15 @@ export function assessPrivatePlayback(
   try {
     const viewer = new URL(health.viewer_url ?? "");
     const api = new URL(transport.api_base_url);
+    const params = [...viewer.searchParams.keys()];
+    const modes = viewer.searchParams.get("mode");
+    const allowedModes = new Set(["webrtc", "mse", "hls", "mjpeg", "mp4"]);
     if (viewer.protocol !== "http:" || viewer.username || viewer.password ||
         !["127.0.0.1", "localhost"].includes(viewer.hostname) ||
         api.origin !== viewer.origin || viewer.pathname !== "/stream.html" ||
+        viewer.hash || params.some(key => key !== "src" && key !== "mode") ||
+        viewer.searchParams.getAll("src").length !== 1 || viewer.searchParams.getAll("mode").length > 1 ||
+        (modes !== null && (!modes || modes.split(",").some(mode => !allowedModes.has(mode)))) ||
         viewer.searchParams.get("src") !== camera.stream.stream_name) {
       return hold("The viewer does not match the registered private local go2rtc source.");
     }
@@ -51,4 +57,9 @@ export function cameraBinding(camera: CameraRecord): string {
     camera.enabled, camera.stream?.id, camera.stream?.enabled,
     camera.stream?.stream_name, camera.stream?.source_host, camera.stream?.source_port,
     camera.stream?.source_scheme].join("|");
+}
+
+export function cameraDashboardCurrent432(dashboard: CameraDashboard | null, now: number): boolean {
+  const stamp = Date.parse(dashboard?.generated_at ?? "");
+  return Number.isFinite(stamp) && stamp <= now + 30_000 && now - stamp <= 90_000;
 }
