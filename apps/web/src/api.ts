@@ -1820,6 +1820,16 @@ export interface AutomationRule {
   updated_at: string;
 }
 
+export type RuleSimulationReport433 = {
+  mode: "SIMULATION_ONLY"; rule_hash: string; trigger_matched: boolean; conditions_matched: boolean;
+  missing_condition_states: number; blockers: string[]; outcome: string; actions_executed: 0;
+  actions: {index: number; tool_key: string; check: string}[];
+  actual_recent_runs: {id: number; status: string; started_at: string; failure_kind: string | null}[];
+};
+export function simulateRule433(id: number, body: unknown, signal?: AbortSignal) {
+  return authJson<RuleSimulationReport433>("POST", `/api/v1/automations/${id}/simulate433`, body, signal);
+}
+
 export interface AutomationRuntime {
   running: boolean;
   queue_depth: number;

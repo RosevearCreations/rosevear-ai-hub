@@ -224,3 +224,36 @@ def test_frigate_event_trigger_is_strict_and_validates(tmp_path) -> None:
         json={"enabled": False, "definition": invalid},
     )
     assert rejected.status_code == 422
+
+
+def test_433_simulation_never_executes_or_persists_run(tmp_path):
+    client = build_client(tmp_path)
+    payload = create_payload()
+    confirmation_id = approve_change(client, payload)
+    saved = client.post(
+        f"/api/v1/automations/apply?confirmation_id={confirmation_id}", json=payload
+    ).json()["automation"]
+    route = f"/api/v1/automations/{saved['id']}/simulate433"
+    body = {
+        "event": {
+            "type": "state",
+            "entity_id": "binary_sensor.workshop_motion",
+            "old_state": "off",
+            "new_state": "on",
+        },
+        "states": {"input_boolean.workshop_occupied": "on"},
+        "assume_cooldown_active": True,
+    }
+    before = client.get("/api/v1/automations/history").json()
+    response = client.post(route, json=body)
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["trigger_matched"] and report["conditions_matched"]
+    assert "hypothetical_cooldown" in report["blockers"]
+    assert report["actions_executed"] == 0 and not report["run_persisted"]
+    assert report["actual_recent_runs"] == []
+    assert client.get("/api/v1/automations/history").json() == before
+    assert client.get("/api/v1/automations").json() == [saved]
+    assert not client.post(route, json={**body, "states": {}}).json()["conditions_matched"]
+    assert client.post(route, json={**body, "states": {"sensor.test": "NaN"}}).status_code == 422
+    assert TestClient(client.app).post(route, json=body).status_code == 401

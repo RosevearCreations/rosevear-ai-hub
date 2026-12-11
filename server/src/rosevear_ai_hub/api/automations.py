@@ -47,6 +47,7 @@ from rosevear_ai_hub.database import get_session
 from rosevear_ai_hub.models import Automation, AutomationRun, User
 from rosevear_ai_hub.providers.base import ProviderRequestError, ProviderUnavailableError
 from rosevear_ai_hub.providers.registry import ProviderRegistry, get_provider_registry
+from rosevear_ai_hub.rule_simulation433 import SimulationInput433, evaluate433
 
 router = APIRouter(prefix="/api/v1/automations", tags=["automations"])
 SessionDependency = Annotated[Session, Depends(get_session)]
@@ -650,3 +651,44 @@ def apply_automation_change(
         automation=_response(record),
         deleted=False,
     )
+
+
+@router.post("/{automation_id}/simulate433")
+def simulate_rule433(
+    automation_id: int,
+    payload: SimulationInput433,
+    _actor: Annotated[User, Depends(require_roles("owner", "administrator"))],
+    db: SessionDependency,
+) -> dict[str, Any]:
+    record = _load_record(db, automation_id)
+    try:
+        rule = RuleDefinition.model_validate(record.definition_json)
+        source_hash = automation_record_hash(record)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Saved rule requires schema review.") from exc
+    result = evaluate433(db, rule, record.enabled, payload)
+    # Existing actual execution evidence, never synthetic runs or raw event data.
+    rows = db.scalars(
+        select(AutomationRun)
+        .where(AutomationRun.automation_id == automation_id)
+        .order_by(AutomationRun.id.desc())
+        .limit(10)
+    ).all()
+    result["rule_hash"] = source_hash
+    result["actual_recent_runs"] = [
+        {
+            "id": row.id,
+            "status": row.status,
+            "started_at": row.started_at.isoformat(),
+            "failure_kind": (
+                kind if kind in {"execution_error", "unexpected_error", "runtime_restart"} else None
+            ),
+        }
+        for row in rows
+        for kind in [
+            (row.result_summary or {}).get("failure_kind")
+            if isinstance(row.result_summary, dict)
+            else None
+        ]
+    ]
+    return result
