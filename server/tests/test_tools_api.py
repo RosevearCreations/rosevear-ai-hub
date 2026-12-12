@@ -4,7 +4,14 @@ from sqlalchemy.orm import sessionmaker
 
 from rosevear_ai_hub.database import build_engine, get_session
 from rosevear_ai_hub.main import create_app
-from rosevear_ai_hub.models import AuditEvent, Base, ToolRecord
+from rosevear_ai_hub.models import (
+    AuditEvent,
+    Base,
+    KnowledgeChunk,
+    KnowledgeCollection,
+    KnowledgeDocument,
+    ToolRecord,
+)
 
 
 def build_client(tmp_path):
@@ -221,3 +228,68 @@ def test_level_three_tool_cannot_be_enabled(tmp_path) -> None:
     )
     assert blocked.status_code == 409
     assert "Level 3" in blocked.json()["detail"]
+
+
+def test_439_private_workflow_read_scope_and_audit(tmp_path):
+    client, sessions = build_client(tmp_path)
+    with sessions() as db:
+        db.add(KnowledgeCollection(id=1, name="Private source", local_only=True))
+        db.add(
+            KnowledgeDocument(
+                id=7,
+                collection_id=1,
+                filename="manual.txt",
+                content_hash="f" * 64,
+                mime_type="text/plain",
+                source_path="manual.txt",
+                size_bytes=8,
+                extracted_text="Example.",
+                metadata_json={},
+                status="indexed",
+            )
+        )
+        db.flush()
+        db.add(
+            KnowledgeChunk(
+                document_id=7,
+                ordinal=0,
+                text="Example.",
+                start_char=0,
+                end_char=8,
+                citation_metadata={"page": 1},
+                embedding_reference=None,
+            )
+        )
+        db.commit()
+    url = "/api/v1/tools/workflow439/step"
+    body = {
+        "run_id": "12345678-1234-1234-1234-123456789abc",
+        "tool_key": "knowledge.search",
+        "collection_id": 1,
+        "document_id": 7,
+        "content_hash": "f" * 64,
+        "query": "Example",
+        "approved": True,
+    }
+    assert client.post(url, json={**body, "approved": False}).status_code == 422
+    denied = client.post(url, json={**body, "tool_key": "home_assistant.light.set"})
+    assert denied.status_code == 422
+    assert client.post(url, json={**body, "collection_id": 2}).status_code == 409
+    result = client.post(url, json=body)
+    assert result.status_code == 200, result.text
+    assert result.json()["state"] == "evidence_found"
+    assert result.json()["output"]["hits"][0]["page"] == 1
+    assert (
+        client.post(url, json={**body, "query": "unmatched"}).json()["state"]
+        == "insufficient_evidence"
+    )
+    with sessions() as db:
+        audit = db.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == "workflow439.step")
+        ).all()
+        assert len(audit) == 4
+        assert all("Example" not in str(item.sanitized_arguments) for item in audit)
+    disabled = client.patch("/api/v1/tools/knowledge.search", json={"enabled": False})
+    assert disabled.status_code == 200
+    assert client.post(url, json=body).status_code == 409
+    assert TestClient(client.app).post(url, json=body).status_code in {401, 403}

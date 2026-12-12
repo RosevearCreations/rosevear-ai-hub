@@ -675,7 +675,7 @@ export function App() {
         ) : section === "Secrets" ? (
           <SecretsView />
         ) : section === "Tools" ? (
-          <ToolsView />
+          <ToolsView key={user.id + ":" + user.role} role={user.role} />
         ) : section === "Users" ? (
           <UsersView currentUser={user} />
         ) : section === "System" ? (

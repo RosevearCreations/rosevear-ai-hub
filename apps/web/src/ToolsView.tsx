@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { PrivateWorkflow439 } from "./PrivateWorkflow439";
+import type { AuthUser } from "./api";
 
 import {
   getToolRegistrySummary,
@@ -15,7 +17,7 @@ function riskCopy(tool: ToolDescriptor): string {
   return "Level 3 — Prohibited autonomous action";
 }
 
-export function ToolsView() {
+export function ToolsView({ role = "read_only" }: { role?: AuthUser["role"] } = {}) {
   const [tools, setTools] = useState<ToolDescriptor[]>([]);
   const [summary, setSummary] = useState<ToolRegistrySummary | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -81,6 +83,7 @@ export function ToolsView() {
         </section>
       ) : null}
 
+      {(role === "owner" || role === "administrator") && <PrivateWorkflow439 />}
       <div className="tool-list">
         {tools.map((tool) => (
           <article className="tool-card" key={tool.tool_key}>
