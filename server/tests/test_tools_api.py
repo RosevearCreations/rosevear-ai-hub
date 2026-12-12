@@ -272,7 +272,8 @@ def test_439_private_workflow_read_scope_and_audit(tmp_path):
         "approved": True,
     }
     assert client.post(url, json={**body, "approved": False}).status_code == 422
-    assert client.post(url, json={**body, "tool_key": "home_assistant.light.set"}).status_code == 422
+    denied = client.post(url, json={**body, "tool_key": "home_assistant.light.set"})
+    assert denied.status_code == 422
     assert client.post(url, json={**body, "collection_id": 2}).status_code == 409
     result = client.post(url, json=body)
     assert result.status_code == 200, result.text
@@ -288,6 +289,7 @@ def test_439_private_workflow_read_scope_and_audit(tmp_path):
         ).all()
         assert len(audit) == 4
         assert all("Example" not in str(item.sanitized_arguments) for item in audit)
-    assert client.patch("/api/v1/tools/knowledge.search", json={"enabled": False}).status_code == 200
+    disabled = client.patch("/api/v1/tools/knowledge.search", json={"enabled": False})
+    assert disabled.status_code == 200
     assert client.post(url, json=body).status_code == 409
     assert TestClient(client.app).post(url, json=body).status_code in {401, 403}
