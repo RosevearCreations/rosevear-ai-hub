@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { KnowledgeProjectWorkspace } from "./KnowledgeProjectWorkspace";
 import { DocumentLifecycle436 } from "./DocumentLifecycle436";
+import { WorkshopJourney437 } from "./WorkshopJourney437";
 
 import {
   answerKnowledge,
@@ -802,6 +803,7 @@ export function KnowledgeView({
         onIndexed={refreshDocuments}
       />
 
+      {canDeleteDocuments && <WorkshopJourney437 key={currentUser.id} documents={documents} />}
       {canDeleteDocuments && <DocumentLifecycle436 key={currentUser.id} documents={documents} onChanged={refreshDocuments} />}
       <div className="knowledge-grid">
         <form className="panel knowledge-upload" onSubmit={(event) => void submitUpload(event)}>
