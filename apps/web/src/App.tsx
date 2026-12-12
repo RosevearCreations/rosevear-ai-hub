@@ -31,6 +31,7 @@ import { SecurityReviewPanel } from "./SecurityReviewPanel";
 import { SecurityCustody382 } from "./SecurityCustody382";
 import { HubNavIcon } from "./HubNavIcon";
 import { BusinessView } from "./BusinessView";
+import { FourBusinessWorkspace440 } from "./FourBusinessWorkspace440";
 import { ChatView } from "./ChatView";
 import { PrivateHelper380 } from "./PrivateHelper380";
 import { ConfirmationsView } from "./ConfirmationsView";
@@ -657,7 +658,10 @@ export function App() {
         ) : section === "Cameras" ? (
           <CameraView currentUser={user} />
         ) : section === "Business" ? (
-          <BusinessView />
+          <>
+            {user.role === "owner" && <FourBusinessWorkspace440 key={user.id} onHub={() => setSection("System")} />}
+            <BusinessView key={user.id + ":" + user.role} />
+          </>
         ) : section === "MQTT" ? (
           <MQTTView currentUser={user} />
         ) : section === "Calendar" ? (
