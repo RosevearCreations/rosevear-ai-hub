@@ -353,7 +353,9 @@ def test_rosiedazzlers_environment_credential_marks_connector_configured(
 
 def test_440_workspace_owner_scope_and_no_icamp_reference_read(tmp_path, monkeypatch):
     client = build_client(tmp_path)
-    monkeypatch.setenv("ROSEVEAR_WORKSPACE440_ROSEVEAR_COMMS_HUB_URL", "https://user:pass@example.org/")
+    monkeypatch.setenv(
+        "ROSEVEAR_WORKSPACE440_ROSEVEAR_COMMS_HUB_URL", "https://user:pass@example.org/"
+    )
     response = client.get("/api/v1/business/workspace440")
     assert response.status_code == 200
     data = response.json()
