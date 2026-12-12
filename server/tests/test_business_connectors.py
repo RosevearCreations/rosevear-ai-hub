@@ -3,6 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
+from rosevear_ai_hub.api import business
 from rosevear_ai_hub.business_connectors import (
     DEFAULT_BUSINESS_CONNECTORS,
     ConnectorConfigurationError,
@@ -348,3 +349,68 @@ def test_rosiedazzlers_environment_credential_marks_connector_configured(
         assert "environment-staff-session" not in str(payload)
     finally:
         get_settings.cache_clear()
+
+
+def test_440_workspace_owner_scope_and_no_icamp_reference_read(tmp_path, monkeypatch):
+    client = build_client(tmp_path)
+    monkeypatch.setenv("ROSEVEAR_WORKSPACE440_ROSEVEAR_COMMS_HUB_URL", "https://user:pass@example.org/")
+    response = client.get("/api/v1/business/workspace440")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["apps"]) == 7
+    assert data["read_only"] is True
+    assert data["tenant_isolation_verified"] is False
+    assert all(not item["live_integration_verified"] for item in data["apps"])
+    icamp = next(item for item in data["apps"] if item["id"] == "icamp")
+    assert icamp["resources"] == []
+    assert icamp["business_record_access"] == "GATEWAY_SCOPE_NOT_AUTHORIZED"
+    comms = next(item for item in data["apps"] if item["id"] == "rosevear-comms-hub")
+    assert comms["url"] is None
+    assert client.get("/api/v1/business/workspace440/icamp/read/bookings").status_code == 404
+    assert client.get("/api/v1/business/workspace440/yw/read/clients").status_code == 404
+    assert (
+        client.post(
+            "/api/v1/auth/users",
+            json={"username": "reader", "password": "reader-password-123", "role": "read_only"},
+        ).status_code
+        == 201
+    )
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    assert client.get("/api/v1/business/workspace440").status_code == 401
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"username": "reader", "password": "reader-password-123"},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/business/workspace440").status_code == 403
+    assert client.get("/api/v1/business/workspace440/yw/read/jobs").status_code == 403
+
+
+def test_440_workspace_read_returns_counts_not_records(tmp_path, monkeypatch):
+    class FakeConnector:
+        def status(self):
+            return type("Status", (), {"configured": True})()
+
+        def read(self, resource, *, limit):
+            assert resource == "catalogue"
+            assert limit == 10
+            return type(
+                "Read",
+                (),
+                {"resource": resource, "records": [{"name": "private"}], "next_cursor": "next"},
+            )()
+
+    class FakeRegistry:
+        def get(self, key):
+            assert key == "devilndove"
+            return FakeConnector()
+
+    client = build_client(tmp_path)
+    monkeypatch.setattr(business, "_registry", lambda _session: FakeRegistry())
+    result = client.get("/api/v1/business/workspace440/devilndove/read/catalogue")
+    assert result.status_code == 200
+    assert result.json()["sample_count"] == 1
+    assert result.json()["has_more"] is True
+    assert "private" not in result.text
