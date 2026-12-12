@@ -207,14 +207,24 @@ def test_437_scoped_reviewed_workshop_evidence(tmp_path):
         )
         db.commit()
     assert client.post(url, json=request).status_code == 409
-    assert client.post(
-        "/api/v1/knowledge/documents/7/lifecycle436",
-        json={"content_hash": "f" * 64, "expected_revision": 0,
-              "category": "manual", "reviewed": True},
-    ).status_code == 200
-    assert client.patch(
-        "/api/v1/knowledge/documents/7/review", json={"status": "approved"}
-    ).status_code == 200
+    assert (
+        client.post(
+            "/api/v1/knowledge/documents/7/lifecycle436",
+            json={
+                "content_hash": "f" * 64,
+                "expected_revision": 0,
+                "category": "manual",
+                "reviewed": True,
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            "/api/v1/knowledge/documents/7/review", json={"status": "approved"}
+        ).status_code
+        == 200
+    )
     assert client.post(url, json={**request, "collection_id": 2}).status_code == 409
     assert client.post(url, json={**request, "source_matches_equipment": False}).status_code == 422
     response = client.post(url, json=request)
@@ -222,8 +232,9 @@ def test_437_scoped_reviewed_workshop_evidence(tmp_path):
     assert response.json()["hits"][0]["page"] == 1
     assert response.json()["hits"][0]["text"] == "Example."
     assert client.post(url, json={**request, "symptom": "unmatched"}).json()["hits"] == []
-    assert client.patch(
-        "/api/v1/knowledge/documents/7/review", json={"status": "flagged"}
-    ).status_code == 200
+    assert (
+        client.patch("/api/v1/knowledge/documents/7/review", json={"status": "flagged"}).status_code
+        == 200
+    )
     assert client.post(url, json=request).status_code == 409
     assert TestClient(client.app).post(url, json=request).status_code in {401, 403}
