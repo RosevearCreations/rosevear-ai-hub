@@ -4778,3 +4778,25 @@ export function runWorkflowStep439(body: {
 }, signal?: AbortSignal): Promise<WorkflowStepResult439> {
   return authJson<WorkflowStepResult439>("POST", "/api/v1/tools/workflow439/step", body, signal);
 }
+
+
+export type WorkspaceApp440 = {
+  id: string; name: string; url: string | null; configured: boolean; resources: string[];
+  signed_snapshot: boolean; source_state: string; live_integration_verified: false;
+  business_record_access: string;
+};
+export type WorkspaceRead440 = {
+  app_id: string; resource: string; sample_count: number; has_more: boolean;
+  observed_at: string; scope: string; tenant_isolation_verified: false;
+};
+export function getWorkspace440(signal?: AbortSignal) {
+  return authJson<{apps: WorkspaceApp440[]; read_only: true; tenant_isolation_verified: false}>(
+    "GET", "/api/v1/business/workspace440", undefined, signal,
+  );
+}
+export function readWorkspace440(app: string, resource: string, signal?: AbortSignal) {
+  return authJson<WorkspaceRead440>(
+    "GET", "/api/v1/business/workspace440/" + encodeURIComponent(app) + "/read/" + encodeURIComponent(resource),
+    undefined, signal,
+  );
+}

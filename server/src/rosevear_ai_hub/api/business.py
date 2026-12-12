@@ -1,11 +1,18 @@
 """Authenticated business connector reads plus exact confirmed Build 040 writes."""
 
+import os
+import platform
+import re
+import time
+from datetime import UTC, datetime
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from rosevear_ai_hub.api.server_shell365 import local_statistics365
 from rosevear_ai_hub.audit import record_audit_event
 from rosevear_ai_hub.auth import require_roles
 from rosevear_ai_hub.business_connectors import (
@@ -397,3 +404,120 @@ def write_business_connector(
         confirmation_id=payload.confirmation_id,
         result=write_result.result,
     )
+
+
+# Build 440: a separate owner-only workspace, not a new shared business identity.
+_WORKSPACE_APPS440 = (
+    ("ai-data-platform", "AI Data Platform", "https://ai-data-platform-beryl.vercel.app/"),
+    ("rosevear-ai-hub", "Rosevear AI Hub", None),
+    ("rosevear-comms-hub", "Rosevear Comms Hub", None),
+    ("icamp", "iCamp", "https://i-camp-pi.vercel.app/"),
+    ("yw", "Yard Workers", "https://yw-alpha.vercel.app/"),
+    ("devilndove", "Devil n Dove", "https://devilndove.com/"),
+    ("rosiedazzlers", "Rosie Dazzlers", "https://rosiedazzlers.ca/"),
+)
+_WORKSPACE_READS440 = {
+    "devilndove": ("devilndove", ("catalogue", "inventory")),
+    "rosiedazzlers": ("rosiedazzlers", ("jobs", "inventory")),
+    "yw": ("yardworkers", ("jobs", "equipment")),
+}
+WorkspaceOwner440 = Annotated[User, Depends(require_roles("owner"))]
+
+
+def _link440(app_id: str, default: str | None) -> str | None:
+    if app_id == "rosevear-ai-hub":
+        return None
+    configured = os.environ.get(
+        "ROSEVEAR_WORKSPACE440_" + app_id.upper().replace("-", "_") + "_URL", default
+    )
+    if not configured or len(configured) > 300 or any(c.isspace() for c in configured):
+        return None
+    try:
+        url = urlsplit(configured)
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or url.query
+            or url.fragment
+            or url.port not in (None, 443)
+            or url.path not in ("", "/")
+            or not re.fullmatch(r"[a-zA-Z0-9.-]+", url.netloc)
+        ):
+            return None
+    except ValueError:
+        return None
+    return f"https://{url.hostname}/"
+
+
+@router.get("/workspace440")
+def workspace440(
+    response: Response,
+    _owner: WorkspaceOwner440,
+    session: Annotated[Session, Depends(get_session)],
+) -> dict:
+    response.headers["Cache-Control"] = "no-store, private"
+    registry = _registry(session)
+    source = local_statistics365(
+        machine_name=platform.node(), windows_host=os.name == "nt", now_ms=int(time.time() * 1000)
+    )
+    snapshots = {item["appId"]: item for item in source["apps"]}
+    apps = []
+    for app_id, name, default in _WORKSPACE_APPS440:
+        snapshot = snapshots.get(app_id, {})
+        read = _WORKSPACE_READS440.get(app_id)
+        configured = registry.get(read[0]).status().configured if read else False
+        apps.append(
+            {
+                "id": app_id,
+                "name": name,
+                "url": _link440(app_id, default),
+                "configured": configured,
+                "resources": list(read[1]) if read else [],
+                "signed_snapshot": snapshot.get("accepted") is True,
+                "source_state": snapshot.get("reason", "UNKNOWN"),
+                "live_integration_verified": False,
+                "business_record_access": (
+                    "GATEWAY_SCOPE_NOT_AUTHORIZED"
+                    if app_id == "icamp"
+                    else "EXISTING_CONNECTOR_ONLY"
+                    if read
+                    else "NOT_APPLICABLE"
+                ),
+            }
+        )
+    return {"apps": apps, "read_only": True, "tenant_isolation_verified": False}
+
+
+@router.get("/workspace440/{app_id}/read/{resource}")
+def workspace_read440(
+    app_id: str,
+    resource: str,
+    response: Response,
+    _owner: WorkspaceOwner440,
+    session: Annotated[Session, Depends(get_session)],
+) -> dict:
+    """Explicit bounded read using existing per-app identity; return counts only."""
+    response.headers["Cache-Control"] = "no-store, private"
+    entry = _WORKSPACE_READS440.get(app_id)
+    if entry is None or resource not in entry[1]:
+        raise HTTPException(status_code=404, detail="No approved workspace resource.")
+    try:
+        connector = _registry(session).get(entry[0])
+        if not connector.status().configured:
+            raise ConnectorConfigurationError("Connector not configured.")
+        result = connector.read(resource, limit=10)
+    except ConnectorError as exc:
+        raise HTTPException(status_code=503, detail="Scoped connector read unavailable.") from exc
+    if result.resource != resource or len(result.records) > 10:
+        raise HTTPException(status_code=502, detail="Unexpected source response.")
+    return {
+        "app_id": app_id,
+        "resource": resource,
+        "sample_count": len(result.records),
+        "has_more": bool(result.next_cursor),
+        "observed_at": datetime.now(UTC).isoformat(),
+        "scope": "configured_connector_read_only_sample",
+        "tenant_isolation_verified": False,
+    }
