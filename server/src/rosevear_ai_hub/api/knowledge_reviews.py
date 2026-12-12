@@ -10,11 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from rosevear_ai_hub.api.knowledge import RetrievalDependency, _search_hit_response
 from rosevear_ai_hub.audit import record_audit_event
 from rosevear_ai_hub.auth import require_roles
 from rosevear_ai_hub.database import get_session
 from rosevear_ai_hub.knowledge.citations import page_citation_spans
+from rosevear_ai_hub.knowledge.retrieval import RetrievalFilters
 from rosevear_ai_hub.models import KnowledgeChunk, KnowledgeDocument, User
+from rosevear_ai_hub.schemas import KnowledgeSearchResponse
 
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge-review"])
 Reviewer = Annotated[User, Depends(require_roles("owner", "administrator"))]
@@ -267,3 +270,57 @@ def import_ocr436(document_id: int, body: OCRImport436, actor: Reviewer, db: Dat
     )
     db.commit()
     return _lifecycle436(db, document)
+
+
+class WorkshopRequest437(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    content_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    collection_id: int = Field(ge=1)
+    equipment: str = Field(min_length=1, max_length=120)
+    symptom: str = Field(min_length=3, max_length=300)
+    source_matches_equipment: Literal[True]
+
+
+@router.post("/documents/{document_id}/workshop437", response_model=KnowledgeSearchResponse)
+async def workshop_evidence437(
+    document_id: int,
+    body: WorkshopRequest437,
+    _actor: Reviewer,
+    db: Database,
+    retrieval: RetrievalDependency,
+) -> KnowledgeSearchResponse:
+    """Return exact local evidence, never an executable repair plan."""
+    document = _document436(db, document_id)
+    review = _read_review(document)
+    lifecycle = _lifecycle436(db, document)
+    if (
+        document.content_hash != body.content_hash
+        or document.collection_id != body.collection_id
+        or document.status != "indexed"
+        or review is None
+        or review.status != "approved"
+        or lifecycle["category"] not in {"manual", "procedure", "safety", "reference", "project"}
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Select an indexed, classified, approved source matching this equipment.",
+        )
+    if not body.equipment.strip() or len(body.symptom.strip()) < 3:
+        raise HTTPException(status_code=422, detail="Enter equipment and diagnostic search terms.")
+    result = await retrieval.search(
+        db,
+        body.symptom,
+        top_k=5,
+        filters=RetrievalFilters(
+            collection_ids=(document.collection_id,), document_ids=(document.id,)
+        ),
+        mode="keyword",
+    )
+    hits = [
+        _search_hit_response(hit)
+        for hit in result.hits
+        if hit.document_id == document.id and hit.collection_id == document.collection_id
+    ]
+    return KnowledgeSearchResponse(
+        query=result.query, method=result.method, fallback_reason=result.fallback_reason, hits=hits
+    )
