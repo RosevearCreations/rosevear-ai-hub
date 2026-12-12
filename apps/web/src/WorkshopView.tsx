@@ -18,6 +18,7 @@ import {
 } from "./api";
 import { WorkshopMaintenancePlanner } from "./WorkshopMaintenancePlanner";
 import { WorkshopJobsPanel } from "./WorkshopJobsPanel";
+import { WorkshopVoiceNotes438 } from "./WorkshopVoiceNotes438";
 import { MaintenanceActionBoard } from "./MaintenanceActionBoard";
 import { WorkshopProcess377 } from "./WorkshopProcess377";
 import { WorkshopSample392 } from "./WorkshopSample392";
@@ -292,6 +293,7 @@ export function WorkshopView({ role = "read_only" }: { role?: AuthUser["role"] }
       {(role === "owner" || role === "administrator") && <WorkshopProcess377 />}
       {role === "owner" && <WorkshopSample392 />}
       <WorkshopMaintenancePlanner role={role} onChanged={refresh} />
+      {(role === "owner" || role === "administrator" || role === "household_user") && <WorkshopVoiceNotes438 />}
       <WorkshopJobsPanel role={role} />
       <MaintenanceActionBoard role={role} />
       {error && <p role="alert">{error}</p>}

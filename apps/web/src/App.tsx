@@ -651,7 +651,7 @@ export function App() {
         ) : section === "Vault" ? (
           <VaultArchitectureView />
         ) : section === "Workshop" ? (
-          <WorkshopView role={user.role} />
+          <WorkshopView key={user.id + ":" + user.role} role={user.role} />
         ) : section === "Devices" ? (
           <HomeAssistantView currentUser={user} />
         ) : section === "Cameras" ? (
