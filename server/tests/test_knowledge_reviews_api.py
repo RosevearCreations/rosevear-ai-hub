@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 
 from rosevear_ai_hub.database import Base, build_engine, get_session
 from rosevear_ai_hub.main import create_app
-from rosevear_ai_hub.models import KnowledgeCollection, KnowledgeDocument
+from rosevear_ai_hub.models import KnowledgeChunk, KnowledgeCollection, KnowledgeDocument
 
 
 def make_client(tmp_path):
@@ -178,3 +178,63 @@ def test_436_reviewed_ocr_and_revision_link(tmp_path):
         assert record.metadata_json["citation_spans"][1]["page"] == 2
         assert record.metadata_json["lifecycle436"]["category"] == "manual"
     assert TestClient(client.app).get(base + "/lifecycle436").status_code == 401
+
+
+def test_437_scoped_reviewed_workshop_evidence(tmp_path):
+    client, sessions = make_client(tmp_path)
+    url = "/api/v1/knowledge/documents/7/workshop437"
+    request = {
+        "content_hash": "f" * 64,
+        "collection_id": 1,
+        "equipment": "Example model",
+        "symptom": "Example",
+        "source_matches_equipment": True,
+    }
+    assert client.post(url, json=request).status_code == 409
+    with sessions() as db:
+        document = db.get(KnowledgeDocument, 7)
+        document.status = "indexed"
+        db.add(
+            KnowledgeChunk(
+                document_id=7,
+                ordinal=0,
+                text="Example.",
+                start_char=0,
+                end_char=8,
+                citation_metadata={"page": 1},
+                embedding_reference=None,
+            )
+        )
+        db.commit()
+    assert client.post(url, json=request).status_code == 409
+    assert (
+        client.post(
+            "/api/v1/knowledge/documents/7/lifecycle436",
+            json={
+                "content_hash": "f" * 64,
+                "expected_revision": 0,
+                "category": "manual",
+                "reviewed": True,
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            "/api/v1/knowledge/documents/7/review", json={"status": "approved"}
+        ).status_code
+        == 200
+    )
+    assert client.post(url, json={**request, "collection_id": 2}).status_code == 409
+    assert client.post(url, json={**request, "source_matches_equipment": False}).status_code == 422
+    response = client.post(url, json=request)
+    assert response.status_code == 200, response.text
+    assert response.json()["hits"][0]["page"] == 1
+    assert response.json()["hits"][0]["text"] == "Example."
+    assert client.post(url, json={**request, "symptom": "unmatched"}).json()["hits"] == []
+    assert (
+        client.patch("/api/v1/knowledge/documents/7/review", json={"status": "flagged"}).status_code
+        == 200
+    )
+    assert client.post(url, json=request).status_code == 409
+    assert TestClient(client.app).post(url, json=request).status_code in {401, 403}

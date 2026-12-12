@@ -4754,3 +4754,14 @@ export function workshopSample392(action: "read" | "link" | "recovery", payload?
     ? authJson("GET", "/api/v1/workshop-sample-392")
     : authJson("POST", "/api/v1/workshop-sample-392/" + action, payload);
 }
+
+
+export function searchWorkshop437(
+  document: KnowledgeDocument, equipment: string, symptom: string, signal?: AbortSignal,
+): Promise<KnowledgeSearchResponse> {
+  return authJson<KnowledgeSearchResponse>(
+    "POST", `/api/v1/knowledge/documents/${document.id}/workshop437`,
+    { content_hash: document.content_hash, collection_id: document.collection_id,
+      equipment, symptom, source_matches_equipment: true }, signal,
+  );
+}
