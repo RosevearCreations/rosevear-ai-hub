@@ -2,18 +2,35 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from rosevear_ai_hub.api.knowledge import (
+    ProviderRegistryDependency,
+    RetrievalDependency,
+    answer_knowledge,
+    search_knowledge,
+)
 from rosevear_ai_hub.audit import record_audit_event
 from rosevear_ai_hub.auth import require_roles
+from rosevear_ai_hub.config import get_settings
 from rosevear_ai_hub.database import get_session
-from rosevear_ai_hub.models import Integration, ToolRecord, User
+from rosevear_ai_hub.models import (
+    Integration,
+    KnowledgeCollection,
+    KnowledgeDocument,
+    ToolRecord,
+    User,
+)
+from rosevear_ai_hub.providers.base import ProviderRequestError
+from rosevear_ai_hub.schemas import KnowledgeAnswerRequest, KnowledgeSearchRequest
 from rosevear_ai_hub.tool_registry import (
     ToolRiskLevel,
     confirmation_policy,
@@ -182,3 +199,125 @@ def update_tool(
     db.refresh(tool)
     integration = db.get(Integration, tool.integration_id) if tool.integration_id else None
     return _response(tool, integration)
+
+
+class WorkflowStep439(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    run_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    tool_key: Literal["knowledge.search", "knowledge.answer"]
+    collection_id: int = Field(gt=0)
+    document_id: int = Field(gt=0)
+    content_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    query: str = Field(min_length=3, max_length=500)
+    model: str = Field(default="", max_length=255)
+    approved: Literal[True]
+
+
+@router.post("/workflow439/step")
+async def workflow_step439(
+    body: WorkflowStep439,
+    actor: Annotated[User, Depends(require_roles("owner", "administrator"))],
+    db: Annotated[Session, Depends(get_session)],
+    retrieval: RetrievalDependency,
+    registry: ProviderRegistryDependency,
+) -> dict:
+    """Execute one approved private read; never dispatch generated commands."""
+    document = db.get(KnowledgeDocument, body.document_id)
+    collection = db.get(KnowledgeCollection, body.collection_id)
+    if (
+        document is None
+        or collection is None
+        or not collection.local_only
+        or document.collection_id != collection.id
+        or document.content_hash != body.content_hash
+        or document.status != "indexed"
+    ):
+        raise HTTPException(status_code=409, detail="Select an exact indexed private source.")
+    query = body.query.strip()
+    if len(query) < 3:
+        raise HTTPException(status_code=422, detail="Enter a specific question.")
+    if body.tool_key == "knowledge.answer":
+        if not body.model.strip():
+            raise HTTPException(status_code=422, detail="Select a local model.")
+        try:
+            local_url = urlsplit(get_settings().ollama_base_url)
+            provider = registry.get("ollama")
+        except (ValueError, ProviderRequestError) as exc:
+            raise HTTPException(status_code=409, detail="Local model unavailable.") from exc
+        if (
+            local_url.scheme not in {"http", "https"}
+            or local_url.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or local_url.username is not None
+            or local_url.password is not None
+            or provider.descriptor.provider_type != "local"
+        ):
+            raise HTTPException(status_code=409, detail="Loopback local model required.")
+    sync_builtin_tools(db)
+    tool = db.scalar(select(ToolRecord).where(ToolRecord.tool_key == body.tool_key))
+    if tool is None or not tool.enabled or tool.risk_level != 0 or not tool.built_in:
+        raise HTTPException(status_code=409, detail="Read tool disabled or not approved.")
+    record_audit_event(
+        db,
+        actor_user_id=actor.id,
+        event_type="workflow439.step",
+        object_type="private_workflow",
+        object_id=body.run_id,
+        action="start",
+        tool_key=body.tool_key,
+        risk_level=0,
+        arguments={"document_id": body.document_id, "collection_id": body.collection_id},
+        result={"status": "started"},
+    )
+    db.commit()
+    options = {
+        "query": query,
+        "top_k": 5,
+        "mode": "keyword",
+        "collection_ids": [body.collection_id],
+        "document_ids": [body.document_id],
+    }
+    try:
+        async with asyncio.timeout(90):
+            if body.tool_key == "knowledge.search":
+                output = await search_knowledge(KnowledgeSearchRequest(**options), db, retrieval)
+                state = "evidence_found" if output.hits else "insufficient_evidence"
+            else:
+                output = await answer_knowledge(
+                    KnowledgeAnswerRequest(**options, provider="ollama", model=body.model),
+                    db,
+                    retrieval,
+                    registry,
+                )
+                state = output.grounding_status
+            result = output.model_dump()
+            if len(str(result)) > 100000:
+                raise ValueError("Output limit exceeded.")
+    except (HTTPException, TimeoutError, ValueError) as exc:
+        record_audit_event(
+            db,
+            actor_user_id=actor.id,
+            event_type="workflow439.step",
+            object_type="private_workflow",
+            object_id=body.run_id,
+            action="finish",
+            tool_key=body.tool_key,
+            risk_level=0,
+            result={"status": "failed"},
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=503, detail="Local read step unavailable or exceeded limits."
+        ) from exc
+    record_audit_event(
+        db,
+        actor_user_id=actor.id,
+        event_type="workflow439.step",
+        object_type="private_workflow",
+        object_id=body.run_id,
+        action="finish",
+        tool_key=body.tool_key,
+        risk_level=0,
+        result={"status": state},
+    )
+    db.commit()
+    return {"tool_key": body.tool_key, "state": state, "output": result}

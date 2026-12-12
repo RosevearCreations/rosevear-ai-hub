@@ -4772,3 +4772,16 @@ export function searchWorkshop437(
       equipment, symptom, source_matches_equipment: true }, signal,
   );
 }
+
+
+export type WorkflowTool439 = "knowledge.search" | "knowledge.answer";
+export type WorkflowStepResult439 = {
+  tool_key: WorkflowTool439; state: string;
+  output: KnowledgeSearchResponse | KnowledgeAnswerResponse;
+};
+export function runWorkflowStep439(body: {
+  run_id: string; tool_key: WorkflowTool439; collection_id: number;
+  document_id: number; content_hash: string; query: string; model: string; approved: true;
+}, signal?: AbortSignal): Promise<WorkflowStepResult439> {
+  return authJson<WorkflowStepResult439>("POST", "/api/v1/tools/workflow439/step", body, signal);
+}
