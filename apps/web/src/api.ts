@@ -820,6 +820,21 @@ export interface KnowledgeDocument {
   indexed_at: string | null;
 }
 
+export type DocumentLifecycleReport436 = {
+  document_id: number; content_hash: string; revision: number; category: string;
+  previous_document_id: number | null; previous_link_current: boolean;
+  ocr_imported: boolean; ocr_eligible: boolean; page_count: number | null; index_status: string;
+};
+export function getDocumentLifecycle436(id: number, signal?: AbortSignal) {
+  return authJson<DocumentLifecycleReport436>("GET", `/api/v1/knowledge/documents/${id}/lifecycle436`, undefined, signal);
+}
+export function saveDocumentLifecycle436(id: number, body: unknown, signal?: AbortSignal) {
+  return authJson<DocumentLifecycleReport436>("POST", `/api/v1/knowledge/documents/${id}/lifecycle436`, body, signal);
+}
+export function importDocumentOCR436(id: number, body: unknown, signal?: AbortSignal) {
+  return authJson<DocumentLifecycleReport436>("POST", `/api/v1/knowledge/documents/${id}/ocr436`, body, signal);
+}
+
 export interface KnowledgeUploadResponse {
   document: KnowledgeDocument;
   duplicate: boolean;
