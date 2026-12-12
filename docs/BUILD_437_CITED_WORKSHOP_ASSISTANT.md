@@ -1,0 +1,7 @@
+# Build 437 — Cited Workshop Assistant & Troubleshooting Journeys
+
+In Knowledge, an owner or administrator selects one indexed, classified and approved source, confirms exact equipment/model/revision and enters symptom terms. The dedicated read-only endpoint checks current source hash, collection, index status, approval and classification before using the existing local keyword retrieval (five results maximum). It returns exact source chunks with page/section metadata when recorded, never a generated repair plan or claim of diagnosis. No provider generation, external transfer, device control or persistent journey record is added.
+
+Review passages and open source evidence; compare OCR against original pages. No hits means unknown. Keyword matches do not establish relevance or manufacturer authenticity, and the operator must verify source edition and equipment identity. A session-only assessment records relevant source / uncertain / stop. No automation, repair execution, interlock bypass or remote device action.
+
+Source acceptance: scoped evidence, missing approval and stale scope rejection, empty search, cited page, revoked approval and unauthenticated denial. Live acceptance remains separate: actual approved equipment manuals and owner-selected troubleshooting journeys must be verified on installed Windows runtime. Existing grounded local AI answer remains available separately; this journey deliberately avoids generated hazardous procedures.
