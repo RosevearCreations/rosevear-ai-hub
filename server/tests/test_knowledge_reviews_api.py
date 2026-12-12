@@ -129,3 +129,52 @@ def test_viewer_cannot_read_review_notes_or_change_review(tmp_path) -> None:
         == 403
     )
     assert client.get("/api/v1/knowledge/documents").status_code == 200
+
+
+def test_436_reviewed_ocr_and_revision_link(tmp_path):
+    client, sessions = make_client(tmp_path)
+    with sessions() as db:
+        db.add(
+            KnowledgeDocument(
+                id=8,
+                collection_id=1,
+                filename="scan.pdf",
+                content_hash="a" * 64,
+                mime_type="application/pdf",
+                source_path="originals/scan.pdf",
+                size_bytes=100,
+                extracted_text="\n\n",
+                metadata_json={"page_count": 2},
+                status="no_text",
+            )
+        )
+        db.commit()
+    base = "/api/v1/knowledge/documents/8"
+    assert client.get(base + "/lifecycle436").json()["ocr_eligible"]
+    body = {
+        "content_hash": "a" * 64,
+        "expected_revision": 0,
+        "category": "manual",
+        "previous_document_id": 7,
+        "reviewed": True,
+    }
+    saved = client.post(base + "/lifecycle436", json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["previous_link_current"]
+    assert client.post(base + "/lifecycle436", json=body).status_code == 409
+    ocr = {"content_hash": "a" * 64, "pages": ["First page", "Second page"], "reviewed": True}
+    assert client.post(base + "/ocr436", json={**ocr, "pages": ["Incomplete"]}).status_code == 422
+    assert client.post(base + "/ocr436", json={**ocr, "content_hash": "b" * 64}).status_code == 409
+    saved = client.post(base + "/ocr436", json=ocr)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["ocr_imported"]
+    assert saved.json()["index_status"] == "ingested"
+    assert client.post(base + "/ocr436", json=ocr).status_code == 409
+    with sessions() as db:
+        record = db.get(KnowledgeDocument, 8)
+        assert record.content_hash == "a" * 64
+        assert record.source_path == "originals/scan.pdf"
+        assert record.extracted_text == "First page\n\nSecond page"
+        assert record.metadata_json["citation_spans"][1]["page"] == 2
+        assert record.metadata_json["lifecycle436"]["category"] == "manual"
+    assert TestClient(client.app).get(base + "/lifecycle436").status_code == 401
