@@ -48,10 +48,13 @@ export function CommandPalette({
         const focusables = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
           'button:not([disabled]),input:not([disabled])',
         ) ?? []);
-        if (focusables.length < 2) return;
+        if (focusables.length < 1) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
+        if (!dialogRef.current?.contains(document.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && document.activeElement === first) {
           event.preventDefault();
           last.focus();
         } else if (!event.shiftKey && document.activeElement === last) {
@@ -60,8 +63,13 @@ export function CommandPalette({
         }
       }
     }
+    const containFocus = (event: FocusEvent) => {
+      if (event.target instanceof Node && !dialogRef.current?.contains(event.target)) inputRef.current?.focus();
+    };
+    document.addEventListener("focusin", containFocus);
     window.addEventListener("keydown", keyboard);
     return () => {
+      document.removeEventListener("focusin", containFocus);
       window.removeEventListener("keydown", keyboard);
       previousFocus.current?.focus();
       setQuery("");

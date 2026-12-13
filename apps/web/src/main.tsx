@@ -8,6 +8,7 @@ import "./midnight-theme.css";
 import "./modern2026.css";
 import "./homeContrast366Hotfix.css";
 import "./themeAccessibility386.css";
+import "./accessibility442.css";
 
 const root = document.getElementById("root");
 
