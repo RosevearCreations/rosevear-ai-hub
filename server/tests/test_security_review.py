@@ -125,3 +125,18 @@ def test_self_password_rotation_expires_current_cookie_and_requires_login(tmp_pa
         json={"username": "owner", "password": "next-owner-password-456"},
     )
     assert response.status_code == 200
+
+
+def test_443_internal_and_api_errors_never_cache(tmp_path):
+    client = TestClient(_client(tmp_path))
+    for path in (
+        "/api",
+        "/api/v1/auth/me",
+        "/api/integration/v1/missing",
+        "/internal/rosevear/sysop/telemetry/v1",
+        "/internal/missing",
+    ):
+        response = client.get(path)
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
+    assert "cache-control" not in client.get("/health").headers
