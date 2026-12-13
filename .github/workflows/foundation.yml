@@ -131,6 +131,12 @@ jobs:
           cache: pip
       - name: Install backend and development dependencies
         run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+      - name: Build 443 Python dependency consistency and advisory review
+        run: |
+          python -m pip check
+          python -m pip list --exclude-editable --format=freeze > "$RUNNER_TEMP/hub443-python.txt"
+          python -m pip install pip-audit
+          python -m pip_audit --strict --no-deps --disable-pip --progress-spinner off -r "$RUNNER_TEMP/hub443-python.txt"
       - name: Lint
         run: ruff check server/src server/tests scripts/hub_release_manager.py scripts/hub_private_backup.py scripts/hub_release_assurance.py server/src/rosevear_ai_hub/release_observability.py server/src/rosevear_ai_hub/release_health_cohorts.py server/src/rosevear_ai_hub/release_incident_triage.py
       - name: Format check
@@ -169,6 +175,10 @@ jobs:
             tar -xzf "$RUNNER_TEMP/$tarball" -C "$target" --strip-components=1
             node -e "require('rollup')"
           fi
+      - name: Build 443 explicit npm runtime and full dependency advisory review
+        run: |
+          node --test ../../scripts/dependency-audit443.test.mjs
+          node ../../scripts/dependency-audit443.mjs
       - name: Type check
         run: npm run typecheck
       # All historical and current web specs are discovered by Vitest in one run.
