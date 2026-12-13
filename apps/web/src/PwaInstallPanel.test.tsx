@@ -53,7 +53,7 @@ describe("Build 045 installable PWA", () => {
     const handlers: Record<string, (event: any) => void> = {};
     const addAll = vi.fn(async () => {});
     const asset = { ok: true, type: "basic", clone: () => asset };
-    const cache = { addAll, match: vi.fn(async () => undefined), put: vi.fn(async () => {}) };
+    const cache = { addAll, match: vi.fn(async () => ({ offline: true })), put: vi.fn(async () => {}) };
     const cachesMock = {
       open: vi.fn(async () => cache),
       match: vi.fn(async () => ({ offline: true })),
@@ -85,9 +85,12 @@ describe("Build 045 installable PWA", () => {
     handlers.fetch(request("http://127.0.0.1:8765/api/v1/chat/conversations"));
     expect(intercepted).toBeNull();
     handlers.fetch(request("http://127.0.0.1:5173/assets/index-hashed.js"));
-    expect(intercepted).not.toBeNull();
-    await intercepted;
-    expect(cache.put).toHaveBeenCalledTimes(1);
+    expect(intercepted).toBeNull();
+    expect(cache.put).not.toHaveBeenCalled();
+    handlers.fetch(request("http://127.0.0.1:5173/assets/private.js?token=example"));
+    expect(intercepted).toBeNull();
+    handlers.fetch(request("http://127.0.0.1:5173/api/v1/auth/status", "navigate"));
+    expect(intercepted).toBeNull();
 
     let install: Promise<unknown> | undefined;
     handlers.install({ waitUntil: (promise: Promise<unknown>) => { install = promise; } });
@@ -106,6 +109,7 @@ describe("Build 045 installable PWA", () => {
     });
     expect(offlineFallback).not.toBeNull();
     // Navigation is always network-first; never cached private index.html.
-    expect(cache.put).toHaveBeenCalledTimes(1);
+    await offlineFallback;
+    expect(cache.put).not.toHaveBeenCalled();
   });
 });

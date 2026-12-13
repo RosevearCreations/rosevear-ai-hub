@@ -62,6 +62,15 @@ describe("Build 147 command shell", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("returns programmatically displaced focus to the open finder", () => {
+    render(<Harness />);
+    const trigger = screen.getByRole("button", { name: "Show workspace finder" });
+    fireEvent.click(trigger);
+    trigger.focus();
+    expect(screen.getByRole("textbox", { name: /Search our available screens/ })).toHaveFocus();
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+
   it("never adds a route missing from the permitted sections array", () => {
     render(<Harness sections={["Home", "Cameras"]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show workspace finder" }));

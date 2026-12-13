@@ -1,0 +1,75 @@
+/* Build 442: shared browser/desktop reflow, keyboard and touch improvements. */
+.app-shell .hub-topbar,
+.app-shell .sidebar,
+.app-shell .content,
+.app-shell .hub-topbar-account,
+.app-shell .hub-topnav,
+.app-shell .shell-breadcrumb {
+  min-width: 0;
+  max-width: 100%;
+}
+.app-shell .content {
+  overflow-wrap: anywhere;
+  scroll-margin-top: 1rem;
+}
+.app-shell .content:focus {
+  outline: 3px solid var(--shell-accent, #005bb5);
+  outline-offset: -4px;
+}
+.app-shell .hub-topbar :is(button, select, a),
+.app-shell .sidebar :is(.nav-item, .mobile-nav-toggle, .shell-find-button, .workspace-shortcuts-list button),
+.app-shell .shell-breadcrumb button,
+.app-shell .workspace-history-controls button,
+.app-shell .pwa-install-panel button,
+.app-shell .command-dialog :is(button, input) {
+  min-height: 44px;
+}
+.app-shell .hub-topbar :is(button, select, a):focus-visible,
+.app-shell .sidebar :is(button, a, summary):focus-visible {
+  outline: 3px solid var(--shell-accent, #005bb5);
+  outline-offset: 2px;
+}
+.app-shell .command-dialog {
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: min(82vh, 44rem);
+  max-height: min(82dvh, 44rem);
+  overscroll-behavior: contain;
+}
+.app-shell .command-dialog input { min-width: 0; box-sizing: border-box; font-size: max(1rem, 16px); }
+.app-shell .connection442 {
+  border: 2px solid currentColor;
+  padding: .75rem;
+  margin-block: .5rem;
+  border-radius: .5rem;
+}
+@media (max-width: 960px) {
+  .app-shell .sidebar .mobile-nav-toggle { display: inline-flex; }
+  .app-shell .sidebar #hub-primary-nav:not(.nav-expanded) { display: none; }
+  .app-shell .sidebar #hub-primary-nav.nav-expanded { display: block; }
+  .app-shell .sidebar #hub-primary-nav ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(8rem,100%),1fr));
+    max-height: min(55dvh, 26rem);
+    overflow-y: auto;
+  }
+  .app-shell .hub-topnav { flex-wrap: wrap; overflow: visible; }
+  .app-shell .hub-topnav button { flex: 1 1 auto; min-width: 0; white-space: normal; }
+  .app-shell .hub-topbar-account { flex-wrap: wrap; }
+  .app-shell .content { padding: clamp(.65rem, 2.5vw, 1.2rem); }
+}
+@media (max-width: 420px) {
+  .app-shell .sidebar #hub-primary-nav ul { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .app-shell .dashboard-grid { grid-template-columns: minmax(0,1fr); }
+  .app-shell .content .panel { min-width: 0; max-width: 100%; }
+  .app-shell .shell-breadcrumb { flex-wrap: wrap; }
+  .app-shell .command-overlay { padding: .5rem; }
+  .app-shell .command-dialog { max-height: 94dvh; padding: .7rem; }
+}
+@media (forced-colors: active) {
+  .app-shell :is(.connection442,.command-dialog) { border: 2px solid CanvasText; }
+  .app-shell :is(button,a,input,select,summary):focus-visible { outline-color: Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .command-dialog, .app-shell .connection442 { animation: none; transition: none; }
+}
