@@ -72,6 +72,7 @@ import { Ql444OwnerContinuityPanel } from "./Ql444OwnerContinuityPanel";
 import { Ql445OwnerStabilityPanel } from "./Ql445OwnerStabilityPanel";
 import { Ql446OwnerEscalationPanel } from "./Ql446OwnerEscalationPanel";
 import { Ql447OwnerIncidentPanel } from "./Ql447OwnerIncidentPanel";
+import { IncidentWorkbench441 } from "./IncidentWorkbench441";
 import { Ql448OwnerRemediationPanel } from "./Ql448OwnerRemediationPanel";
 import { Ql449OwnerDispositionPanel } from "./Ql449OwnerDispositionPanel";
 import { Ql450OwnerStabilityPanel } from "./Ql450OwnerStabilityPanel";
@@ -542,6 +543,7 @@ export function App() {
             <summary>QL-447 signed original-host isolation and three-Master incident follow-up (read-only)</summary>
             <p>Incident remains OPEN/HOLD. Historical signed isolation cannot prove current physical OFF.</p>
             <Ql447OwnerIncidentPanel />
+            <IncidentWorkbench441 key={user.id} />
           </details>
         )}
         {section === "System" && user.role === "owner" && (

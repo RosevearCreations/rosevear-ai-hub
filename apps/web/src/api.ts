@@ -4800,3 +4800,24 @@ export function readWorkspace440(app: string, resource: string, signal?: AbortSi
     undefined, signal,
   );
 }
+
+
+export type MasterIncident441 = {
+  app_id: string; correlation_id: string; status: "open" | "acknowledged" | "source_recovered";
+  first_failure_ms: number; last_failure_ms: number; recovered_ms: number;
+  revision: number; source_condition: string;
+};
+export type IncidentBoard441 = {
+  masters: {app_id: string; source_state: string; source_observed_ms: number | null; incident: MasterIncident441 | null}[];
+  comms_delivery_verified: false; aidp_correlation_acknowledged: false; cross_master_closure_verified: false;
+};
+const incidentPath441 = "/api/v1/system/master-shell-338-incident/workbench441";
+export function getIncidentBoard441(signal?: AbortSignal) {
+  return authJson<IncidentBoard441>("GET", incidentPath441, undefined, signal);
+}
+export function scanIncidents441(signal?: AbortSignal) {
+  return authJson<IncidentBoard441>("POST", incidentPath441 + "/scan", {}, signal);
+}
+export function actIncident441(app_id: string, revision: number, action: "acknowledge" | "verify_source_recovery", signal?: AbortSignal) {
+  return authJson<IncidentBoard441>("POST", incidentPath441 + "/action", {app_id, revision, action}, signal);
+}
