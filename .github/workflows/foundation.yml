@@ -134,8 +134,9 @@ jobs:
       - name: Build 443 Python dependency consistency and advisory review
         run: |
           python -m pip check
+          python -m pip list --exclude-editable --format=freeze > "$RUNNER_TEMP/hub443-python.txt"
           python -m pip install pip-audit
-          python -m pip_audit --strict --skip-editable --progress-spinner off
+          python -m pip_audit --strict --no-deps --disable-pip --progress-spinner off -r "$RUNNER_TEMP/hub443-python.txt"
       - name: Lint
         run: ruff check server/src server/tests scripts/hub_release_manager.py scripts/hub_private_backup.py scripts/hub_release_assurance.py server/src/rosevear_ai_hub/release_observability.py server/src/rosevear_ai_hub/release_health_cohorts.py server/src/rosevear_ai_hub/release_incident_triage.py
       - name: Format check
