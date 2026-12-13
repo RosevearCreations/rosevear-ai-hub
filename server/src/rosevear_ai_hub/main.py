@@ -208,7 +208,11 @@ def create_app() -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if request.url.path.startswith(("/api/v1/", "/api/integration/v1/")):
+        path = request.url.path
+        if (
+            path in {"/api", "/internal", "/", "/index.html", "/release-identity-389"}
+            or path.startswith(("/api/", "/internal/"))
+        ):
             response.headers["Cache-Control"] = "no-store"
         return response
 

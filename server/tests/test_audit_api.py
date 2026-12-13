@@ -193,3 +193,43 @@ def test_household_user_cannot_read_audit_log(tmp_path) -> None:
 
     assert client.get("/api/v1/audit/events").status_code == 403
     assert client.get("/api/v1/audit/summary").status_code == 403
+
+
+def test_443_redacts_camelcase_credentials_and_embedded_authentication():
+    data = {
+        "accessToken": "hidden",
+        "clientSecret": "hidden",
+        "privateKey": "hidden",
+        "apiKey": "hidden",
+        "sessionToken": "hidden",
+        "message": "failed with Bearer abc123",
+        "url": "https://username:password@example.invalid/",
+        "query": "https://example.invalid/?access_token=hidden",
+        "pem": "-----BEGIN PRIVATE KEY-----\nprivate material",
+        "token_count": 12,
+        "status": "available",
+    }
+    cleaned = sanitize_audit_value(data)
+    assert all(
+        cleaned[key] == REDACTED
+        for key in (
+            "accessToken",
+            "clientSecret",
+            "privateKey",
+            "apiKey",
+            "sessionToken",
+            "message",
+            "url",
+            "query",
+            "pem",
+        )
+    )
+    assert cleaned["token_count"] == 12
+    assert cleaned["status"] == "available"
+
+
+def test_443_audit_total_budget_limits_nested_collections():
+    tree = {"items": [{"values": list(range(100))} for _ in range(100)]}
+    result = sanitize_audit_value(tree)
+    assert "[TRUNCATED]" in str(result)
+    assert len(str(result)) < 20000
