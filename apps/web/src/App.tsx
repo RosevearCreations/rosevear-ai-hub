@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ConnectionStatus442 } from "./ConnectionStatus442";
 
 import {
   getAuthStatus,
@@ -170,6 +171,15 @@ export function App() {
     : authenticatedUser ? [...baseSections] : ["Home"];
   const safeNavigation = sanitizeWorkspaceNavigationHistory(navigation, allowedSections);
   const section = safeNavigation.current;
+  const previousSection442 = useRef(section);
+  const main442 = useRef<HTMLElement>(null);
+  const menu442 = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (previousSection442.current !== section) {
+      previousSection442.current = section;
+      main442.current?.focus();
+    }
+  }, [section]);
 
   function setSection(destination: Section) {
     setNavigation(previous => visitWorkspaceNavigation(previous, destination, allowedSections));
@@ -341,7 +351,7 @@ export function App() {
   return (
     <div className="app-shell" data-density={density} data-theme={appearance}>
       {canAdminister && <HubUpdateRefreshObserver />}
-      <a className="skip-link" href="#main-content">
+      <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); main442.current?.focus(); }}>
         Skip to main content
       </a>
       <header className="hub-topbar">
@@ -388,10 +398,14 @@ export function App() {
           <ClientRestartControl />
           <button type="button" onClick={() => void signOut()}>Sign out</button></div>
       </header>
-      <aside className="sidebar">
+      <aside className="sidebar" onKeyDown={event => {
+        if (mobileMenuOpen && event.key === "Escape") {
+          event.preventDefault(); setMobileMenuOpen(false); menu442.current?.focus();
+        }
+      }}>
         <div className="sidebar-topline">
           <strong className="hub-nav-caption">Workspaces</strong>
-          <button className="mobile-nav-toggle" type="button" aria-controls="hub-primary-nav"
+          <button ref={menu442} className="mobile-nav-toggle" type="button" aria-controls="hub-primary-nav"
             aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(value => !value)}>
             {mobileMenuOpen ? "Close menu" : "Open menu"}
           </button>
@@ -409,6 +423,7 @@ export function App() {
                     setKnowledgeQuestion("");
                     setSection(item);
                     setMobileMenuOpen(false);
+                    if (item === section) main442.current?.focus();
                   }}
                 >
                   <HubNavIcon section={item} /><span>{item}</span>
@@ -450,7 +465,8 @@ export function App() {
         <p className="hub-sidebar-note">Workspace settings are local to this session. No system connection starts from navigation.</p>
       </aside>
 
-      <main id="main-content" className="content" tabIndex={-1}>
+      <main ref={main442} id="main-content" className="content" tabIndex={-1} aria-label={section + " workspace"}>
+        <ConnectionStatus442 />
         <div className="shell-breadcrumb" aria-label="Current workspace">
           <span>Rosevear AI Hub</span><span aria-hidden="true">/</span><strong>{section}</strong>
           <button type="button" onClick={() => setCommandOpen(true)}>Jump to another screen</button>
