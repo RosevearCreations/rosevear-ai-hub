@@ -1,0 +1,7 @@
+# Build 442 — Desktop, Mobile, PWA & Accessibility Completion
+
+Shared React shell: tablet/phone navigation disclosure through 960px, wrapping shortcuts and narrow cards, 44px navigation targets, explicit skip/main focus, focus transfer on workspace navigation, Escape return to menu, command finder focus containment, dynamic viewport bounds, forced-colors and reduced-motion support. Existing role-filtered sections remain authoritative. Browser network status is advisory; reconnect does not prove live Hub or device availability. The Tauri window minimum is reduced to 640x480, retaining existing CSP and local connection policy.
+
+PWA retains explicit browser installation and static offline fallback. Only public precache resources are retained; all hashed asset requests pass through to the browser/network (normal browser HTTP caching is separate). Root offline navigation serves the generic offline page, never an authenticated page, and no private API, cross-origin fetch or commands are queued. No offline work queue, new authentication, cloud connection or OS permissions.
+
+Automated tests cover network announcement, existing keyboard flow and offline cache policy. Actual installed Windows WebView, Android/iOS installation, touch target/layout at 320px and 400% zoom, screen readers, forced colors and physical devices still require runtime acceptance. No claim of WCAG certification or actual installation. No server restart or migration.
