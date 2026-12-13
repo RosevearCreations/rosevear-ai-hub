@@ -4,6 +4,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 
+from rosevear_ai_hub.api.incident_workbench441 import (
+    incident_action441,
+    incident_scan441,
+    incident_view441,
+)
 from rosevear_ai_hub.auth import require_roles
 from rosevear_ai_hub.models import User
 
@@ -43,3 +48,8 @@ def read_ql447_owner_incident(
         "lastIndependentObservationAt": None,
         "message": "No live signer enrollment. Incident is held; physical receiver state UNKNOWN.",
     }
+
+
+router.add_api_route("/workbench441", incident_view441, methods=["GET"])
+router.add_api_route("/workbench441/scan", incident_scan441, methods=["POST"])
+router.add_api_route("/workbench441/action", incident_action441, methods=["POST"])
