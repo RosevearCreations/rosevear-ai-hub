@@ -40,6 +40,12 @@ function readAudit(args) {
   return summarizeAudit443(report, result.status);
 }
 
+// Manual-week security correction: do not accept remaining known test-stack findings.
+export function testStackBlocked444(summary) {
+  return summary.findings.some(({ package: name }) =>
+    ["vitest", "@vitest/mocker", "tinypool"].includes(name));
+}
+
 export function runtimeBlocked443(summary) {
   return summary.counts.high > 0 || summary.counts.critical > 0;
 }
@@ -52,8 +58,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (runtimeBlocked443(runtime)) {
       console.error("Build 443 runtime HIGH/CRITICAL advisories require reviewed remediation.");
       process.exitCode = 1;
-    } else if (runtimeBlocked443(all)) {
-      console.warn("Build 443 development/build-tool HIGH/CRITICAL findings remain open; do not certify vulnerability-free.");
+    } else if (runtimeBlocked443(all) || testStackBlocked444(all)) {
+      console.error("Development HIGH/CRITICAL or known test-stack advisories require remediation.");
+      process.exitCode = 1;
     }
   } catch (error) {
     console.error("Build 443 dependency audit failed: " + error.message);
