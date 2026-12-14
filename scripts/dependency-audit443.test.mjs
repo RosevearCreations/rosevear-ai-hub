@@ -22,3 +22,13 @@ test("missing or inconsistent audit evidence never looks clean", () => {
   assert.throws(() => summarizeAudit443(report("critical"), 0));
   assert.throws(() => summarizeAudit443(report(), 1));
 });
+
+
+test("manual-week security correction blocks residual test-stack findings at any severity", async () => {
+  const { testStackBlocked444 } = await import("./dependency-audit443.mjs");
+  for (const name of ["vitest", "@vitest/mocker", "tinypool"]) {
+    assert.equal(testStackBlocked444({ findings: [{ package: name, severity: "moderate" }] }), true);
+  }
+  assert.equal(testStackBlocked444({ findings: [] }), false);
+  assert.equal(testStackBlocked444({ findings: [{ package: "unrelated", severity: "low" }] }), false);
+});
