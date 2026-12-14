@@ -158,6 +158,8 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: apps/web/package.json
+      - name: Use reviewed npm 11 resolver for Vitest security update
+        run: npm install --global npm@11.21.3
       - name: Install web dependencies
         run: npm install --include=optional
       - name: Verify Rollup Linux native dependency
@@ -223,6 +225,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "apps/desktop/src-tauri -> target"
+      - name: Use reviewed npm 11 resolver for Windows build
+        run: npm install --global npm@11.21.3
       - name: Install Node workspaces
         run: npm install
       - name: Validate Windows recovery PowerShell syntax
