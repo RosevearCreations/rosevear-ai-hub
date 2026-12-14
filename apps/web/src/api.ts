@@ -4821,3 +4821,18 @@ export function scanIncidents441(signal?: AbortSignal) {
 export function actIncident441(app_id: string, revision: number, action: "acknowledge" | "verify_source_recovery", signal?: AbortSignal) {
   return authJson<IncidentBoard441>("POST", incidentPath441 + "/action", {app_id, revision, action}, signal);
 }
+
+
+export type Acceptance444 = {
+  sampled_at_utc: string;
+  loaded_package_sha: string | null;
+  loaded_identity_scope: string;
+  backup: { archive_count: number | null; evidence_file_count: number | null; archive_integrity: string; off_machine_restore: string };
+  apps: { app_id: string; signed_snapshot_accepted: boolean; source_state: string; live_integration: string }[];
+  signed_snapshot_count: number; expected_source_count: number;
+  independently_verified_live_connections: number; live_connection_scope: string;
+  release_ci_verified: false; operational_acceptance_verified: false;
+};
+export function getAcceptance444(signal?: AbortSignal) {
+  return authJson<Acceptance444>("GET", "/api/v1/system/acceptance444", undefined, signal);
+}

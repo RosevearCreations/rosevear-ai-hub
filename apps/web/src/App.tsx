@@ -29,6 +29,7 @@ import { GlobalSearchHelp } from "./GlobalSearchHelp";
 import { OwnerPreferencesPanel } from "./OwnerPreferencesPanel";
 import { BackupRecoveryWorkbench } from "./BackupRecoveryWorkbench";
 import { SecurityReviewPanel } from "./SecurityReviewPanel";
+import { AcceptanceWorkbench444 } from "./AcceptanceWorkbench444";
 import { SecurityCustody382 } from "./SecurityCustody382";
 import { HubNavIcon } from "./HubNavIcon";
 import { BusinessView } from "./BusinessView";
@@ -489,6 +490,7 @@ export function App() {
           </div>
           <SystemHealth health={health} />
         </header>}
+        {section === "System" && user.role === "owner" && <AcceptanceWorkbench444 key={user.id} />}
         {section === "System" && canAdminister && (
           <details className="hub-historical-checks">
             <summary>QL-439 protected original-host readiness (read-only)</summary>
