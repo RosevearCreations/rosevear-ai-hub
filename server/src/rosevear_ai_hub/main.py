@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from rosevear_ai_hub import __version__
+from rosevear_ai_hub.api.acceptance444 import router as acceptance444_router
 from rosevear_ai_hub.api.alexa_consent372 import router as alexa_consent372_router
 from rosevear_ai_hub.api.apple_matter373 import router as apple_matter373_router
 from rosevear_ai_hub.api.audit import router as audit_router
@@ -248,6 +249,7 @@ def create_app() -> FastAPI:
     application.include_router(auth_router)
     application.include_router(backup_inventory_router)
     application.include_router(security_posture_router)
+    application.include_router(acceptance444_router)
     application.include_router(security_custody382_router)
     application.include_router(master_shell_corrective329_router)
     application.include_router(master_shell_readiness330_router)
