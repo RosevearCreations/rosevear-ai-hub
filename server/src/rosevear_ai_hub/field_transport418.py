@@ -52,6 +52,23 @@ def _clock() -> int:
     return int(time.time() * 1000)
 
 
+def _decode_response(raw: bytes) -> Any:
+    # Preserve the exact signed envelope even when peers use different JSON parsers.
+    def unique_object(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("DUPLICATE_PEER_FIELD")
+        return obj
+
+    try:
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    except RecursionError as exc:
+        raise ValueError("PEER_RESPONSE_TOO_DEEP") from exc
+    if type(value) is not dict:
+        raise ValueError("PEER_OBJECT_REQUIRED")
+    return value
+
+
 def _request(peer: PeerEnrollment348, method: str, path: str, body: bytes | None) -> Any:
     # Never follow redirects, accept a caller-selected URL or retry an ambiguous
     # admission. No bearer token or raw field evidence is transmitted.
@@ -77,7 +94,7 @@ def _request(peer: PeerEnrollment348, method: str, path: str, body: bytes | None
         raw = response.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError("PEER_RESPONSE_TOO_LARGE")
-        return json.loads(raw)
+        return _decode_response(raw)
     finally:
         conn.close()
 
@@ -107,7 +124,10 @@ def _receipt(signed: Any, offer: Any, expected: dict[str, Any]) -> dict[str, Any
 
 def _audit419(result, offer, signed, auditor, expected):
     # An auditor sees only identifiers, not a source-supplied receipt.
-    p = signed["payload"]
+    # Checkpoint I/O can outlast the signed window. Recheck before sharing identifiers.
+    expected["now_ms"] = _clock()
+    contract.verify_offer416(offer, **expected)
+    p = _receipt(signed, offer, expected)
     query = urlencode({"receipt_id": p["receiptId"], "challenge": expected["challenge"]})
     result["auditorRequestAttempted"] = True
     read = _request(auditor, "GET", AUDIT_PATH + "?" + query, None)
