@@ -479,3 +479,36 @@ def test_build419_checkpoint_failure_prevents_audit_and_invalid_resume_never_sen
     report = transport.resume_readback419(checkpoint=pair, **resume)
     assert not report["auditorRequestAttempted"]
     assert calls == ["POST"]
+
+
+def test_build422_expired_during_checkpoint_skips_auditor(tmp_path, monkeypatch):
+    args, receipt, _ = transport_fixture418(tmp_path, monkeypatch)
+    calls = []
+
+    def request(peer, method, path, body):
+        calls.append(method)
+        return {"receipt": receipt}
+
+    def delayed_checkpoint(pair):
+        expires = pair["offer"]["payload"]["expiresAtMs"]
+        monkeypatch.setattr(transport, "_clock", lambda: expires)
+
+    monkeypatch.setattr(transport, "_request", request)
+    report = transport.deliver_field418(**args, receipt_checkpoint=delayed_checkpoint)
+    assert calls == ["POST"]
+    assert report["localReceiptCheckpointWritten"]
+    assert not report["auditorRequestAttempted"]
+    assert not report["operationalFieldAcknowledgementVerified"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"receipt":null,"receipt":{}}',
+        b'{"readback":{"payload":{"challenge":"a","challenge":"b"}}}',
+        b"[" * 1500 + b"]" * 1500,
+    ],
+)
+def test_build422_ambiguous_or_over_nested_response_rejected(raw):
+    with pytest.raises(ValueError):
+        transport._decode_response(raw)
