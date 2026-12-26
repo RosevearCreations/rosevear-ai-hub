@@ -334,7 +334,8 @@ def test_build418_independent_auditor_receives_identifiers_only(tmp_path, monkey
     args, receipt, readback = transport_fixture418(tmp_path, monkeypatch)
     calls = []
 
-    def request(peer, method, path, body):
+    def request(peer, method, path, body, before_send):
+        before_send()
         calls.append((peer.destination, method, path, body))
         if peer.destination == contract.RECEIVER:
             return {"receipt": receipt}
@@ -386,7 +387,8 @@ def test_build418_ambiguous_or_wrong_receipt_never_retries(tmp_path, monkeypatch
     args, receipt, _ = transport_fixture418(tmp_path, monkeypatch)
     calls = []
 
-    def request(peer, method, path, body):
+    def request(peer, method, path, body, before_send):
+        before_send()
         calls.append(peer.destination)
         if peer.destination == contract.RECEIVER:
             return {"receipt": receipt}
@@ -416,7 +418,8 @@ def test_build419_checkpoint_precedes_auditor_and_resume_never_posts(tmp_path, m
         saved.update(pair)
         events.append("checkpoint")
 
-    def unavailable(peer, method, path, body):
+    def unavailable(peer, method, path, body, before_send):
+        before_send()
         events.append(method)
         if peer.destination == contract.RECEIVER:
             return {"receipt": receipt}
@@ -429,7 +432,8 @@ def test_build419_checkpoint_precedes_auditor_and_resume_never_posts(tmp_path, m
     assert saved == {"offer": args["offer"], "receipt": receipt}
     assert not report["signedCustodyClaimsCorrelated"]
 
-    def recovered(peer, method, path, body):
+    def recovered(peer, method, path, body, before_send):
+        before_send()
         events.append(method)
         assert peer.destination == contract.AUDITOR
         assert method == "GET" and body is None
@@ -451,7 +455,8 @@ def test_build419_checkpoint_failure_prevents_audit_and_invalid_resume_never_sen
     args, receipt, _ = transport_fixture418(tmp_path, monkeypatch)
     calls = []
 
-    def request(peer, method, path, body):
+    def request(peer, method, path, body, before_send):
+        before_send()
         calls.append(method)
         assert method == "POST"
         return {"receipt": receipt}
@@ -485,7 +490,8 @@ def test_build422_expired_during_checkpoint_skips_auditor(tmp_path, monkeypatch)
     args, receipt, _ = transport_fixture418(tmp_path, monkeypatch)
     calls = []
 
-    def request(peer, method, path, body):
+    def request(peer, method, path, body, before_send):
+        before_send()
         calls.append(method)
         return {"receipt": receipt}
 
@@ -512,3 +518,46 @@ def test_build422_expired_during_checkpoint_skips_auditor(tmp_path, monkeypatch)
 def test_build422_ambiguous_or_over_nested_response_rejected(raw):
     with pytest.raises(ValueError):
         transport._decode_response(raw)
+
+
+@pytest.mark.parametrize("phase", ["admission", "audit", "resume", "valid"])
+def test_build422_signed_window_at_tls_dispatch(tmp_path, monkeypatch, phase):
+    from unittest.mock import Mock
+
+    args, receipt, readback = transport_fixture418(tmp_path, monkeypatch)
+    sent = []
+    connections = []
+    expires = args["offer"]["payload"]["expiresAtMs"]
+
+    def connect(*args, **kwargs):
+        conn = Mock()
+        connections.append(conn)
+        if phase in {"admission", "resume"} or (phase == "audit" and len(connections) == 2):
+            conn.connect.side_effect = lambda: monkeypatch.setattr(
+                transport, "_clock", lambda: expires
+            )
+        conn.request.side_effect = lambda method, *a, **kw: sent.append(method)
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = lambda limit: _canonical(
+            {"receipt": receipt} if sent[-1] == "POST" else {"readback": readback}
+        )
+        return conn
+
+    monkeypatch.setattr(transport.ssl, "create_default_context", Mock())
+    monkeypatch.setattr(transport.http.client, "HTTPSConnection", connect)
+    monkeypatch.setattr(transport, "_tls_peer_pin348", lambda *args: True)
+    if phase == "resume":
+        pair = {"offer": args.pop("offer"), "receipt": receipt}
+        result = transport.resume_readback419(checkpoint=pair, **args)
+    else:
+        result = transport.deliver_field418(**args)
+    assert (
+        sent == {"admission": [], "audit": ["POST"], "resume": [], "valid": ["POST", "GET"]}[phase]
+    )
+    assert result["receiverRequestAttempted"] == ("POST" in sent)
+    assert result["auditorRequestAttempted"] == ("GET" in sent)
+    assert result["signedCustodyClaimsCorrelated"] == (phase == "valid")
+    assert connections
+    for connection in connections:
+        connection.close.assert_called_once()
