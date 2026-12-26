@@ -69,7 +69,13 @@ def _decode_response(raw: bytes) -> Any:
     return value
 
 
-def _request(peer: PeerEnrollment348, method: str, path: str, body: bytes | None) -> Any:
+def _request(
+    peer: PeerEnrollment348,
+    method: str,
+    path: str,
+    body: bytes | None,
+    before_send: Callable[[], None],
+) -> Any:
     # Never follow redirects, accept a caller-selected URL or retry an ambiguous
     # admission. No bearer token or raw field evidence is transmitted.
     ctx = ssl.create_default_context(cafile=str(peer.ca_file))
@@ -82,6 +88,8 @@ def _request(peer: PeerEnrollment348, method: str, path: str, body: bytes | None
         conn.connect()
         if not _tls_peer_pin348(conn.sock, peer.server_cert_pin):
             raise ValueError("PEER_PIN_MISMATCH")
+        # DNS and the pinned TLS handshake can outlast the signed window.
+        before_send()
         conn.request(
             method,
             path,
@@ -129,8 +137,19 @@ def _audit419(result, offer, signed, auditor, expected):
     contract.verify_offer416(offer, **expected)
     p = _receipt(signed, offer, expected)
     query = urlencode({"receipt_id": p["receiptId"], "challenge": expected["challenge"]})
-    result["auditorRequestAttempted"] = True
-    read = _request(auditor, "GET", AUDIT_PATH + "?" + query, None)
+
+    issued = p["issuedAtMs"]
+    expires = min(p["expiresAtMs"], offer["payload"]["expiresAtMs"])
+
+    def before_readback():
+        expected["now_ms"] = _clock()
+        contract.verify_offer416(offer, **expected)
+        _receipt(signed, offer, expected)
+        if not issued <= _clock() < expires:
+            raise ValueError("READBACK_WINDOW_CLOSED")
+        result["auditorRequestAttempted"] = True
+
+    read = _request(auditor, "GET", AUDIT_PATH + "?" + query, None, before_readback)
     if type(read) is not dict or set(read) != {"readback"}:
         raise ValueError("DEDICATED_READBACK_REQUIRED")
     bundle = {"offer": offer, "receipt": signed, "readback": read["readback"]}
@@ -251,8 +270,16 @@ def deliver_field418(
         raw = _canonical(offer)
         if len(raw) > MAX_BYTES:
             raise ValueError("OFFER_TOO_LARGE")
-        result["receiverRequestAttempted"] = True
-        response = _request(receiver, "POST", ADMIT_PATH, raw)
+        issued, expires = offer["payload"]["issuedAtMs"], offer["payload"]["expiresAtMs"]
+
+        def before_admission():
+            expected["now_ms"] = _clock()
+            contract.verify_offer416(offer, **expected)
+            if _canonical(offer) != raw or not issued <= _clock() < expires:
+                raise ValueError("OFFER_WINDOW_CLOSED")
+            result["receiverRequestAttempted"] = True
+
+        response = _request(receiver, "POST", ADMIT_PATH, raw, before_admission)
         if type(response) is not dict or set(response) != {"receipt"}:
             raise ValueError("DEDICATED_RECEIPT_REQUIRED")
         signed = response["receipt"]
