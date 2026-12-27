@@ -99,7 +99,29 @@ def _request(
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError("PEER_HTTP_HOLD")
+        # A bounded HTTPResponse.read can return a complete JSON prefix on
+        # premature EOF without raising IncompleteRead. Check framing first.
+        lengths = response.headers.get_all("Content-Length", [])
+        transfers = response.headers.get_all("Transfer-Encoding", [])
+        if transfers and (
+            lengths
+            or len(transfers) != 1
+            or transfers[0].lower() != "chunked"
+            or not response.chunked
+        ):
+            raise ValueError("AMBIGUOUS_PEER_TRANSFER")
+        if lengths and (
+            len(lengths) != 1
+            or not lengths[0].isascii()
+            or not lengths[0].isdecimal()
+            or response.length is None
+            or response.length > MAX_BYTES
+        ):
+            raise ValueError("INVALID_PEER_LENGTH")
+        expected_length = response.length
         raw = response.read(MAX_BYTES + 1)
+        if expected_length is not None and len(raw) != expected_length:
+            raise ValueError("INCOMPLETE_PEER_RESPONSE")
         if len(raw) > MAX_BYTES:
             raise ValueError("PEER_RESPONSE_TOO_LARGE")
         return _decode_response(raw)
