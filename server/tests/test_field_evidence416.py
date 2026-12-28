@@ -539,6 +539,8 @@ def test_build422_signed_window_at_tls_dispatch(tmp_path, monkeypatch, phase):
         conn.request.side_effect = lambda method, *a, **kw: sent.append(method)
         response = conn.getresponse.return_value
         response.status = 200
+        response.headers.get_all.return_value = []
+        response.length = None
         response.read.side_effect = lambda limit: _canonical(
             {"receipt": receipt} if sent[-1] == "POST" else {"readback": readback}
         )
@@ -561,3 +563,51 @@ def test_build422_signed_window_at_tls_dispatch(tmp_path, monkeypatch, phase):
     assert connections
     for connection in connections:
         connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize("framing", ["short", "conflict", "mixed", "length", "chunked", "close"])
+@pytest.mark.parametrize("stage", ["admit", "readback"])
+def test_build422_receipt_http_framing(tmp_path, monkeypatch, framing, stage):
+    from http.client import HTTPResponse
+    from io import BytesIO
+    from unittest.mock import Mock
+
+    args, receipt, readback = transport_fixture418(tmp_path, monkeypatch)
+    sent = []
+
+    def response(payload, mode):
+        body = _canonical(payload)
+        size = len(body)
+        headers = {
+            "short": f"Content-Length: {size + 1}\r\n",
+            "conflict": f"Content-Length: {size}\r\nContent-Length: {size + 1}\r\n",
+            "mixed": f"Transfer-Encoding: chunked\r\nContent-Length: {size}\r\n",
+            "length": f"Content-Length: {size}\r\n",
+            "chunked": "Transfer-Encoding: chunked\r\n",
+            "close": "Connection: close\r\n",
+        }[mode]
+        if mode in {"mixed", "chunked"}:
+            body = f"{size:x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
+        sock = Mock()
+        sock.makefile.return_value = BytesIO(f"HTTP/1.1 200 OK\r\n{headers}\r\n".encode() + body)
+        reply = HTTPResponse(sock)
+        reply.begin()
+        return reply
+
+    conn = Mock()
+    conn.request.side_effect = lambda method, *a, **kw: sent.append(method)
+    conn.getresponse.side_effect = [
+        response({"receipt": receipt}, framing if stage == "admit" else "length"),
+        response({"readback": readback}, framing if stage == "readback" else "length"),
+    ]
+    monkeypatch.setattr(transport.ssl, "create_default_context", Mock())
+    monkeypatch.setattr(transport.http.client, "HTTPSConnection", lambda *a, **kw: conn)
+    monkeypatch.setattr(transport, "_tls_peer_pin348", lambda *args: True)
+    result = transport.deliver_field418(**args)
+    valid = framing in {"length", "chunked", "close"}
+    admitted = valid or stage == "readback"
+    assert sent == (["POST", "GET"] if admitted else ["POST"])
+    assert result["receiverSignedReceiptVerified"] is admitted
+    assert result["signedCustodyClaimsCorrelated"] is valid
+    if not valid:
+        assert result["reason"] == "RECONCILE_RECEIVER_BEFORE_RETRY"
