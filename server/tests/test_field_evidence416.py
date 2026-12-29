@@ -517,7 +517,7 @@ def test_build422_expired_during_checkpoint_skips_auditor(tmp_path, monkeypatch)
 )
 def test_build422_ambiguous_or_over_nested_response_rejected(raw):
     with pytest.raises(ValueError):
-        transport._decode_response(raw)
+        transport.decode_field_object(raw)
 
 
 @pytest.mark.parametrize("phase", ["admission", "audit", "resume", "valid"])
@@ -656,3 +656,85 @@ def test_build422_retry_and_readback_require_current_scope_and_exact_row(tmp_pat
     )
     with sqlite3.connect(ledger.path) as db:
         assert db.execute("SELECT * FROM field_receipt417").fetchall() == before
+
+
+@pytest.mark.parametrize(
+    "case", ["duplicate", "nested", "withdrawn", "registry", "audit_revoked", "valid"]
+)
+def test_build422_cli_rechecks_protected_local_inputs(tmp_path, monkeypatch, case):
+    import runpy
+    import sys
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    args, receipt, readback = transport_fixture418(tmp_path, monkeypatch)
+    script = Path(__file__).resolve().parents[2] / "scripts" / "hub_master_event_delivery352.py"
+    main = runpy.run_path(str(script))["main"]
+    env = main.__globals__
+    source = tmp_path / "offer.json"
+    checkpoint = tmp_path / "receipt.json"
+    output = tmp_path / "result.json"
+    raw = _canonical(args["offer"])
+    if case == "duplicate":
+        raw = b'{"payload":null,' + raw[1:]
+    if case == "nested":
+        raw = b"[" * 1500 + b"]" * 1500
+    source.write_bytes(raw)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(script),
+            "--deliver-field-offer",
+            str(source),
+            "--field-result-file",
+            str(output),
+            "--field-receipt-checkpoint",
+            str(checkpoint),
+            "--expected-handoff-digest",
+            HANDOFF,
+            "--expected-receiver-challenge",
+            CHALLENGE,
+        ],
+    )
+    local_os = Mock()
+    local_os.name = "nt"
+    local_os.environ.get.return_value = str(args["receiver"].ca_file)
+    env["os"] = local_os
+    env["platform"] = Mock()
+    env["platform"].node.return_value = env["ORIGINAL_HOST"]
+    env["time"] = Mock()
+    env["time"].time.return_value = NOW / 1000
+    env["ssl"] = Mock()
+    env["ssl"].PEM_cert_to_DER_cert.return_value = b"synthetic"
+    env["load_local_manifest349"] = Mock(
+        side_effect=[
+            args["enrollment"],
+            {"accepted": False} if case == "withdrawn" else args["enrollment"],
+            args["enrollment"],
+        ]
+    )
+    env["load_master_registry352"] = Mock(
+        side_effect=[
+            args["registry"],
+            None if case == "registry" else args["registry"],
+            None if case == "audit_revoked" else args["registry"],
+        ]
+    )
+    sent = []
+
+    def request(peer, method, path, body, before_send):
+        before_send()
+        sent.append(method)
+        return {"receipt": receipt} if method == "POST" else {"readback": readback}
+
+    monkeypatch.setattr(transport, "_request", request)
+    assert main() == 2
+    assert sent == {"valid": ["POST", "GET"], "audit_revoked": ["POST"]}.get(case, [])
+    if case == "audit_revoked":
+        assert json.loads(checkpoint.read_bytes())["receipt"] == receipt
+        assert not json.loads(output.read_bytes())["auditorRequestAttempted"]
+    if case == "valid":
+        assert json.loads(output.read_bytes())["signedCustodyClaimsCorrelated"]
+    if case in {"duplicate", "nested"}:
+        assert not output.exists() and not checkpoint.exists()
