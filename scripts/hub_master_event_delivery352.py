@@ -21,7 +21,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from rosevear_ai_hub.field_evidence416 import review_bundle416
-from rosevear_ai_hub.field_transport418 import deliver_field418, resume_readback419
+from rosevear_ai_hub.field_transport418 import (
+    decode_field_object,
+    deliver_field418,
+    resume_readback419,
+)
 from rosevear_ai_hub.master_bus351 import MasterEventBus351
 from rosevear_ai_hub.master_registry352 import load_master_registry352
 from rosevear_ai_hub.master_shell349 import ORIGINAL_HOST, load_local_manifest349
@@ -44,7 +48,9 @@ def main() -> int:
     mode.add_argument("--status", action="store_true")
     mode.add_argument("--review-field-handoff", help="Independently reviewed Build414 SHA-256")
     mode.add_argument("--review-field-custody-bundle", type=Path)
-    mode.add_argument("--deliver-field-offer", type=Path, help="One independently approved signed offer")
+    mode.add_argument(
+        "--deliver-field-offer", type=Path, help="One independently approved signed offer"
+    )
     mode.add_argument("--resume-field-readback", type=Path, help="Verified receipt checkpoint")
     parser.add_argument("--field-result-file", type=Path, help="New private local result file")
     parser.add_argument("--field-receipt-checkpoint", type=Path, help="New private receipt file")
@@ -96,7 +102,7 @@ def main() -> int:
             if len(raw) > 16384:
                 raise ValueError("BUNDLE_SIZE")
             report = review_bundle416(
-                json.loads(raw), registry=registry,
+                decode_field_object(raw), registry=registry,
                 handoff_sha=args.expected_handoff_digest,
                 manifest_sha=manifest_sha, challenge=args.expected_receiver_challenge,
                 now_ms=now,
@@ -127,9 +133,28 @@ def main() -> int:
                 raw = stream.read(limit + 1)
             if len(raw) > limit:
                 raise ValueError("FIELD_OFFER_SIZE")
-            offer = json.loads(raw)
+            offer = decode_field_object(raw)
             cert = Path(tls[1]).read_text(encoding="ascii")
             client_pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
+
+            def check_authority():
+                # A TLS handshake or checkpoint can outlast owner approval.
+                current = int(time.time() * 1000)
+                machine = platform.node()
+                fresh = load_local_manifest349(
+                    Path(values["ROSEVEAR_QL458_MANIFEST_PATH"]), public_path,
+                    values["ROSEVEAR_QL458_OWNER_KEY_PIN"], current, machine,
+                )
+                if not fresh["accepted"] or _digest(fresh["payload"]) != manifest_sha:
+                    raise ValueError("FIELD_MANIFEST_CHANGED")
+                keys = load_master_registry352(
+                    path=Path(values["ROSEVEAR_QL461_MASTER_REGISTRY_PATH"]),
+                    owner_public=public_path.read_bytes(),
+                    owner_pin=values["ROSEVEAR_QL458_OWNER_KEY_PIN"],
+                    enrollment=fresh, now_ms=current, machine_name=machine,
+                )
+                if keys is None or keys.records != registry.records:
+                    raise ValueError("FIELD_REGISTRY_CHANGED")
 
             def approved_peer(role):
                 meta = next(p for p in enrollment["payload"]["peers"] if p["id"] == role)
@@ -150,6 +175,7 @@ def main() -> int:
             with output.open("x", encoding="utf-8") as stream:
                 common = {
                     "receiver": receiver, "auditor": auditor,
+                    "check_authority": check_authority,
                     "enrollment": enrollment, "registry": registry,
                     "handoff_sha": args.expected_handoff_digest,
                     "challenge": args.expected_receiver_challenge,
