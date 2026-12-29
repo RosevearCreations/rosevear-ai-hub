@@ -181,16 +181,19 @@ class FieldAdmission417:
                 ):
                     raise ValueError("CHALLENGE_NOT_AUTHORIZED_OR_EXPIRED")
                 existing = db.execute(
-                    """SELECT challenge,offer_sha,signed_receipt,committed_record
+                    """SELECT challenge,handoff_sha,offer_sha,receipt_id,
+                    signed_receipt,committed_record
                     FROM field_receipt417 WHERE handoff_sha=? OR challenge=?""",
                     (handoff_sha, challenge),
                 ).fetchall()
                 retry = bool(existing)
                 if retry:
-                    if len(existing) != 1 or existing[0][:2] != (challenge, offer_sha):
+                    if len(existing) != 1 or existing[0][:3] != (challenge, handoff_sha, offer_sha):
                         raise ValueError("CONFLICTING_REPLAY")
-                    signed = json.loads(existing[0][2])
-                    record = json.loads(existing[0][3])
+                    signed = json.loads(existing[0][4])
+                    record = json.loads(existing[0][5])
+                    if existing[0][3] != signed["payload"]["receiptId"]:
+                        raise ValueError("RECEIPT_INDEX_MISMATCH")
                 else:
                     receipt = {
                         **p,
@@ -273,12 +276,24 @@ class FieldAdmission417:
             "now_ms": now_ms,
         }
         try:
-            contract.verify_offer416(offer, **expected)
+            p = contract.verify_offer416(offer, **expected)
             with closing(self._open(readonly=True)) as db:
                 row = db.execute(
-                    """SELECT signed_receipt,committed_record FROM field_receipt417
-                    WHERE receipt_id=? AND challenge=? AND handoff_sha=? AND offer_sha=?""",
-                    (receipt_id, challenge, handoff_sha, _digest(offer)),
+                    # Read authorization and evidence from the same database snapshot.
+                    """SELECT r.signed_receipt,r.committed_record FROM field_receipt417 r
+                    JOIN field_challenge417 c ON c.challenge=r.challenge
+                    AND c.handoff_sha=r.handoff_sha
+                    WHERE r.receipt_id=? AND r.challenge=? AND r.handoff_sha=? AND r.offer_sha=?
+                    AND c.manifest_sha=? AND c.issued_ms<=? AND c.expires_ms>?""",
+                    (
+                        receipt_id,
+                        challenge,
+                        handoff_sha,
+                        _digest(offer),
+                        manifest_sha,
+                        p["issuedAtMs"],
+                        now_ms,
+                    ),
                 ).fetchone()
             if row is None:
                 return None
