@@ -611,3 +611,48 @@ def test_build422_receipt_http_framing(tmp_path, monkeypatch, framing, stage):
     assert result["signedCustodyClaimsCorrelated"] is valid
     if not valid:
         assert result["reason"] == "RECONCILE_RECEIVER_BEFORE_RETRY"
+
+
+@pytest.mark.parametrize("change", ["receipt_id", "handoff", "withdrawn", "source", "receiver"])
+def test_build422_retry_and_readback_require_current_scope_and_exact_row(tmp_path, change):
+    from dataclasses import replace
+
+    ledger, offer, args, _, _ = admission_fixture417(tmp_path)
+    receipt = ledger.admit(offer, **args)["receipt"]
+    receipt_id = receipt["payload"]["receiptId"]
+    with sqlite3.connect(ledger.path) as db:
+        if change == "receipt_id":
+            db.execute("UPDATE field_receipt417 SET receipt_id=?", (str(uuid4()),))
+        elif change == "handoff":
+            db.execute("UPDATE field_receipt417 SET handoff_sha=?", ("e" * 64,))
+        elif change == "withdrawn":
+            db.execute("DELETE FROM field_challenge417 WHERE challenge=?", (CHALLENGE,))
+        else:
+            role = contract.SOURCE if change == "source" else contract.RECEIVER
+            args["registry"] = Registry347(
+                tuple(
+                    replace(key, revoked_at_ms=NOW) if key.issuer == role else key
+                    for key in args["registry"].records
+                )
+            )
+        before = db.execute("SELECT * FROM field_receipt417").fetchall()
+
+    reopened = FieldAdmission417(ledger.path)
+    retry = reopened.admit(offer, **args)
+    assert not retry["referenceReceiptCommitted"]
+    assert not retry["idempotentRetry"]
+    assert "receipt" not in retry
+    read_args = {
+        key: args[key] for key in ("registry", "handoff_sha", "manifest_sha", "challenge", "now_ms")
+    }
+    assert (
+        reopened.readback(
+            offer,
+            **read_args,
+            receipt_id=receipt_id,
+            channel=Channel347(True, contract.AUDITOR, contract.RECEIVER),
+        )
+        is None
+    )
+    with sqlite3.connect(ledger.path) as db:
+        assert db.execute("SELECT * FROM field_receipt417").fetchall() == before
