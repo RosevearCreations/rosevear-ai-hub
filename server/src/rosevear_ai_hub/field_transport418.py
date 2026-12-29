@@ -52,7 +52,7 @@ def _clock() -> int:
     return int(time.time() * 1000)
 
 
-def _decode_response(raw: bytes) -> Any:
+def decode_field_object(raw: bytes) -> dict[str, Any]:
     # Preserve the exact signed envelope even when peers use different JSON parsers.
     def unique_object(pairs):
         obj = dict(pairs)
@@ -124,7 +124,7 @@ def _request(
             raise ValueError("INCOMPLETE_PEER_RESPONSE")
         if len(raw) > MAX_BYTES:
             raise ValueError("PEER_RESPONSE_TOO_LARGE")
-        return _decode_response(raw)
+        return decode_field_object(raw)
     finally:
         conn.close()
 
@@ -152,7 +152,7 @@ def _receipt(signed: Any, offer: Any, expected: dict[str, Any]) -> dict[str, Any
     return p
 
 
-def _audit419(result, offer, signed, auditor, expected):
+def _audit419(result, offer, signed, auditor, expected, check_authority):
     # An auditor sees only identifiers, not a source-supplied receipt.
     # Checkpoint I/O can outlast the signed window. Recheck before sharing identifiers.
     expected["now_ms"] = _clock()
@@ -164,6 +164,8 @@ def _audit419(result, offer, signed, auditor, expected):
     expires = min(p["expiresAtMs"], offer["payload"]["expiresAtMs"])
 
     def before_readback():
+        if check_authority is not None:
+            check_authority()
         expected["now_ms"] = _clock()
         contract.verify_offer416(offer, **expected)
         _receipt(signed, offer, expected)
@@ -198,6 +200,7 @@ def resume_readback419(
     registry: Registry347,
     handoff_sha: str,
     challenge: str,
+    check_authority: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Readback only, using a freshly revalidated signed receipt, never POST."""
     result = {
@@ -236,7 +239,7 @@ def resume_readback419(
         p = _receipt(signed, offer, expected)
         result["receiverSignedReceiptVerified"] = True
         result["receiptId"] = p["receiptId"]
-        return _audit419(result, offer, signed, auditor, expected)
+        return _audit419(result, offer, signed, auditor, expected, check_authority)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
         return {**result, "reason": "READBACK_ONLY_HOLD_NO_RESUBMISSION"}
 
@@ -250,6 +253,7 @@ def deliver_field418(
     registry: Registry347,
     handoff_sha: str,
     challenge: str,
+    check_authority: Callable[[], None] | None = None,
     receipt_checkpoint: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """One explicit offer, then a separate authenticated auditor GET.
@@ -295,6 +299,8 @@ def deliver_field418(
         issued, expires = offer["payload"]["issuedAtMs"], offer["payload"]["expiresAtMs"]
 
         def before_admission():
+            if check_authority is not None:
+                check_authority()
             expected["now_ms"] = _clock()
             contract.verify_offer416(offer, **expected)
             if _canonical(offer) != raw or not issued <= _clock() < expires:
@@ -312,7 +318,7 @@ def deliver_field418(
         if receipt_checkpoint is not None:
             receipt_checkpoint({"offer": offer, "receipt": signed})
             result["localReceiptCheckpointWritten"] = True
-        return _audit419(result, offer, signed, auditor, expected)
+        return _audit419(result, offer, signed, auditor, expected, check_authority)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
         return {
             **result,
