@@ -37,10 +37,15 @@ with literal placeholders or during today's pending supervised restart.
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path .\server\src).Path
-.\.venv\Scripts\python.exe .\scripts\hub_master_event_delivery352.py --deliver-field-offer <private-signed-offer.json> --expected-handoff-digest <reviewed-digest> --expected-receiver-challenge <receiver-challenge> --field-result-file <new-private-result.json>
+.\.venv\Scripts\python.exe .\scripts\hub_master_event_delivery352.py --deliver-field-offer <private-signed-offer.json> --expected-handoff-digest <reviewed-digest> --expected-receiver-challenge <receiver-challenge> --field-result-file <new-private-result.json> --field-receipt-checkpoint <new-private-checkpoint.json>
 ```
 
-Keep the result in a restricted folder outside the repository. A new local
+Choose two distinct, unused paths in a restricted folder outside the repository.
+The checkpoint holds the signed receipt separately from the result. The command
+checks the offer and expected scope before reserving files. For a verified
+checkpoint, follow [Build 419 readback recovery](BUILD_419_LIVE_ADMISSION_READBACK_ACCEPTANCE.md)
+to request only the audit with a fresh result path. Never resend an offer
+because a result file is empty or missing. A new local
 result file is reserved before the first request; any interrupted or ambiguous
 attempt needs actual receiver reconciliation before retry. A successful signed
 bundle is not evidence of independent provider/database custody by itself.

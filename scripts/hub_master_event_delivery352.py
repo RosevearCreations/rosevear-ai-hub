@@ -20,7 +20,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from rosevear_ai_hub.field_evidence416 import review_bundle416
+from rosevear_ai_hub.field_evidence416 import review_bundle416, verify_offer416
 from rosevear_ai_hub.field_transport418 import (
     decode_field_object,
     deliver_field418,
@@ -122,6 +122,7 @@ def main() -> int:
         if not all(tls) or output is None:
             print("HOLD_FIELD_TRANSPORT_CONFIGURATION_REQUIRED")
             return 2
+        reserved = False
         try:
             limit = 16384 if resuming else 8192
             if (
@@ -134,6 +135,19 @@ def main() -> int:
             if len(raw) > limit:
                 raise ValueError("FIELD_OFFER_SIZE")
             offer = decode_field_object(raw)
+            # Reject configuration errors before reserving either private file.
+            if not resuming and (
+                checkpoint_path is None or checkpoint_path.exists()
+                or checkpoint_path.is_symlink() or not checkpoint_path.parent.is_dir()
+                or checkpoint_path.resolve() == output.resolve()
+            ):
+                raise ValueError("NEW_PRIVATE_CHECKPOINT_REQUIRED")
+            verify_offer416(
+                offer["offer"] if resuming else offer,
+                registry=registry, handoff_sha=args.expected_handoff_digest,
+                manifest_sha=manifest_sha, challenge=args.expected_receiver_challenge,
+                now_ms=int(time.time() * 1000),
+            )
             cert = Path(tls[1]).read_text(encoding="ascii")
             client_pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
 
@@ -173,6 +187,7 @@ def main() -> int:
             # Reserve a new local result before sending. Even an interrupted
             # attempt requires reconciliation, not automatic repeat admission.
             with output.open("x", encoding="utf-8") as stream:
+                reserved = True
                 common = {
                     "receiver": receiver, "auditor": auditor,
                     "check_authority": check_authority,
@@ -183,12 +198,6 @@ def main() -> int:
                 if resuming:
                     report = resume_readback419(checkpoint=offer, **common)
                 else:
-                    if (
-                        checkpoint_path is None or checkpoint_path.exists()
-                        or checkpoint_path.is_symlink() or not checkpoint_path.parent.is_dir()
-                        or checkpoint_path.resolve() == output.resolve()
-                    ):
-                        raise ValueError("NEW_PRIVATE_CHECKPOINT_REQUIRED")
                     # Reserve before POST; keep the receipt in a separate file
                     # even if the subsequent auditor request or process fails.
                     with checkpoint_path.open("x", encoding="utf-8") as receipt_stream:
@@ -205,7 +214,10 @@ def main() -> int:
                 os.fsync(stream.fileno())
             print(report["state"])
         except (OSError, ValueError, TypeError, KeyError, StopIteration):
-            print("HOLD_FIELD_TRANSPORT_OR_RESULT_UNAVAILABLE_RECONCILE_BEFORE_RETRY")
+            if reserved:
+                print("HOLD_FIELD_TRANSPORT_OR_RESULT_UNAVAILABLE_RECONCILE_BEFORE_RETRY")
+            else:
+                print("HOLD_FIELD_INPUT_OR_CONFIGURATION_INVALID_NO_REQUEST_SENT")
         return 2  # No operational field acceptance from signed peer claims alone.
     journal = MasterDeliveryLedger352(Path(values["ROSEVEAR_QL461_OUTBOX_DB"]))
     if args.review_field_handoff is not None:
