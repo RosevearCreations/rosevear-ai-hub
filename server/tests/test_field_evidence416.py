@@ -659,9 +659,23 @@ def test_build422_retry_and_readback_require_current_scope_and_exact_row(tmp_pat
 
 
 @pytest.mark.parametrize(
-    "case", ["duplicate", "nested", "withdrawn", "registry", "audit_revoked", "valid"]
+    "case",
+    [
+        "duplicate",
+        "nested",
+        "withdrawn",
+        "registry",
+        "audit_revoked",
+        "valid",
+        "missing",
+        "existing",
+        "alias",
+        "bad_digest",
+        "wrong_scope",
+        "resume",
+    ],
 )
-def test_build422_cli_rechecks_protected_local_inputs(tmp_path, monkeypatch, case):
+def test_build422_cli_rechecks_protected_local_inputs(tmp_path, monkeypatch, case, capsys):
     import runpy
     import sys
     from pathlib import Path
@@ -697,6 +711,20 @@ def test_build422_cli_rechecks_protected_local_inputs(tmp_path, monkeypatch, cas
             CHALLENGE,
         ],
     )
+    if case == "missing":
+        del sys.argv[5:7]
+    elif case == "existing":
+        checkpoint.write_bytes(b"keep")
+    elif case == "alias":
+        sys.argv[6] = str(output)
+    elif case == "bad_digest":
+        sys.argv[8] = "invalid"
+    elif case == "wrong_scope":
+        sys.argv[10] = "e" * 64
+    elif case == "resume":
+        checkpoint.write_bytes(_canonical({"offer": args["offer"], "receipt": receipt}))
+        sys.argv[1:3] = ["--resume-field-readback", str(checkpoint)]
+        del sys.argv[5:7]
     local_os = Mock()
     local_os.name = "nt"
     local_os.environ.get.return_value = str(args["receiver"].ca_file)
@@ -730,11 +758,18 @@ def test_build422_cli_rechecks_protected_local_inputs(tmp_path, monkeypatch, cas
 
     monkeypatch.setattr(transport, "_request", request)
     assert main() == 2
-    assert sent == {"valid": ["POST", "GET"], "audit_revoked": ["POST"]}.get(case, [])
+    assert sent == {"valid": ["POST", "GET"], "audit_revoked": ["POST"], "resume": ["GET"]}.get(
+        case, []
+    )
+    if case in {"missing", "alias", "existing", "bad_digest", "wrong_scope"}:
+        assert "NO_REQUEST_SENT" in capsys.readouterr().out
     if case == "audit_revoked":
         assert json.loads(checkpoint.read_bytes())["receipt"] == receipt
         assert not json.loads(output.read_bytes())["auditorRequestAttempted"]
-    if case == "valid":
+    if case in {"valid", "resume"}:
         assert json.loads(output.read_bytes())["signedCustodyClaimsCorrelated"]
-    if case in {"duplicate", "nested"}:
+    if case == "existing":
+        assert checkpoint.read_bytes() == b"keep"
+        assert not output.exists()
+    if case in {"duplicate", "nested", "missing", "alias", "bad_digest", "wrong_scope"}:
         assert not output.exists() and not checkpoint.exists()
