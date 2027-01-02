@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sqlite3
+import ssl
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -263,7 +264,9 @@ def test_build417_concurrent_identical_submissions_return_one_receipt(tmp_path):
 def transport_fixture418(tmp_path, monkeypatch):
     bundle, kwargs, sign = fixture()
     cert = tmp_path / "fixture.pem"
-    cert.write_text("synthetic fixture, no network", encoding="ascii")
+    # Represent a stable certificate fingerprint with synthetic DER bytes.
+    # The connection context is mocked in these transport unit tests.
+    cert.write_text(ssl.DER_cert_to_PEM_cert(b"synthetic-client-identity"), encoding="ascii")
     peers = []
     for role, pin in ((contract.RECEIVER, "d" * 64), (contract.AUDITOR, "e" * 64)):
         peers.append(
@@ -273,7 +276,7 @@ def transport_fixture418(tmp_path, monkeypatch):
                 hostname=role + ".invalid",
                 port=443,
                 server_cert_pin=pin,
-                client_cert_pin="f" * 64,
+                client_cert_pin=hashlib.sha256(b"synthetic-client-identity").hexdigest(),
                 ca_file=cert,
                 client_cert_file=cert,
                 client_key_file=cert,
@@ -773,3 +776,49 @@ def test_build422_cli_rechecks_protected_local_inputs(tmp_path, monkeypatch, cas
         assert not output.exists()
     if case in {"duplicate", "nested", "missing", "alias", "bad_digest", "wrong_scope"}:
         assert not output.exists() and not checkpoint.exists()
+
+
+@pytest.mark.parametrize(
+    "phase", ["admission", "load", "handshake", "checkpoint", "resume", "valid"]
+)
+def test_build422_client_identity_continuity(tmp_path, monkeypatch, phase):
+    from unittest.mock import Mock
+
+    args, receipt, readback = transport_fixture418(tmp_path, monkeypatch)
+    cert = args["receiver"].client_cert_file
+    sent = []
+
+    def rotate():
+        cert.write_text(ssl.DER_cert_to_PEM_cert(b"changed-client-identity"), encoding="ascii")
+
+    context = Mock()
+    if phase == "load":
+        context.load_cert_chain.side_effect = lambda **kwargs: rotate()
+    conn = Mock()
+    if phase == "handshake":
+        conn.connect.side_effect = rotate
+    conn.request.side_effect = lambda method, *a, **kw: sent.append(method)
+    response = conn.getresponse.return_value
+    response.status = 200
+    response.headers.get_all.return_value = []
+    response.length = None
+    response.read.side_effect = lambda limit: _canonical(
+        {"receipt": receipt} if sent[-1] == "POST" else {"readback": readback}
+    )
+    monkeypatch.setattr(transport.ssl, "create_default_context", lambda **kwargs: context)
+    monkeypatch.setattr(transport.http.client, "HTTPSConnection", lambda *a, **kw: conn)
+    monkeypatch.setattr(transport, "_tls_peer_pin348", lambda *args: True)
+
+    if phase in {"admission", "resume"}:
+        rotate()
+    if phase == "resume":
+        pair = {"offer": args.pop("offer"), "receipt": receipt}
+        report = transport.resume_readback419(checkpoint=pair, **args)
+    else:
+        report = transport.deliver_field418(
+            **args, receipt_checkpoint=(lambda pair: rotate()) if phase == "checkpoint" else None
+        )
+    assert sent == {"valid": ["POST", "GET"], "checkpoint": ["POST"]}.get(phase, [])
+    assert report["receiverRequestAttempted"] == ("POST" in sent)
+    assert report["auditorRequestAttempted"] == ("GET" in sent)
+    assert report["signedCustodyClaimsCorrelated"] == (phase == "valid")
