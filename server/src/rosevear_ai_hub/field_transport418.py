@@ -7,6 +7,7 @@ physical recovery. Existing generic health/TEST endpoints are never used.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import ssl
@@ -69,6 +70,15 @@ def decode_field_object(raw: bytes) -> dict[str, Any]:
     return value
 
 
+def _check_client_certificate(peer: PeerEnrollment348) -> None:
+    # Keep the local certificate selected by the trusted caller for this
+    # exchange. A rotation needs a newly reviewed invocation.
+    pem = peer.client_cert_file.read_text(encoding="ascii")
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    if hashlib.sha256(der).hexdigest() != peer.client_cert_pin:
+        raise ValueError("CLIENT_CERTIFICATE_CHANGED")
+
+
 def _request(
     peer: PeerEnrollment348,
     method: str,
@@ -78,17 +88,20 @@ def _request(
 ) -> Any:
     # Never follow redirects, accept a caller-selected URL or retry an ambiguous
     # admission. No bearer token or raw field evidence is transmitted.
+    _check_client_certificate(peer)
     ctx = ssl.create_default_context(cafile=str(peer.ca_file))
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.verify_mode = ssl.CERT_REQUIRED
     ctx.check_hostname = True
     ctx.load_cert_chain(certfile=str(peer.client_cert_file), keyfile=str(peer.client_key_file))
+    _check_client_certificate(peer)
     conn = http.client.HTTPSConnection(peer.hostname, peer.port, timeout=5, context=ctx)
     try:
         conn.connect()
         if not _tls_peer_pin348(conn.sock, peer.server_cert_pin):
             raise ValueError("PEER_PIN_MISMATCH")
         # DNS and the pinned TLS handshake can outlast the signed window.
+        _check_client_certificate(peer)
         before_send()
         conn.request(
             method,
